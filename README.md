@@ -42,17 +42,81 @@ it (Intel Mac, not installed, or `MLX=off` in `.env`) everything still works —
 file search use names/keywords, the local Explain AI is hidden, and the dashboard shows
 "MLX off" instead of an error. Install it later and the meaning vectors are added automatically.
 
-## Quick start
+## Install
+
+Pick the way that fits you:
+
+| Way | For | Command |
+|---|---|---|
+| **A. One command** (recommended) | A Mac with Docker | `git clone git@github.com:pvo15/ai_memory.git ~/Documents/ai-memory && cd ~/Documents/ai-memory && ./setup.sh` |
+| **B. Nix / Home Manager** | Nix users, no Docker ([Nix](#nix)) | `services.ai-memory.enable = true;` |
+| **C. Join a team** | Your team already shares memories | Way A, then 3 lines in `.env` ([Team sync](#team-sync)) |
+
+### A. One command
 
 ```bash
+git clone git@github.com:pvo15/ai_memory.git ~/Documents/ai-memory
 cd ~/Documents/ai-memory
-./setup.sh                         # install / repair / update — safe to re-run
+./setup.sh                         # asks 3–4 questions; safe to re-run (install / repair / update)
+./setup.sh --check                 # everything connected? (changes nothing)
 open http://localhost:8765/ui      # dashboard (automatic login)
-curl -s localhost:8765/health      # → ok
 ```
 
-Full install steps: [SETUP.md](SETUP.md). Needs macOS on Apple Silicon, Docker, `uv`, git and
-python3. Jira, ZCode, and Node 24 + pnpm (only for dashboard development) are optional.
+Then **restart** your AI tools. Full steps: [SETUP.md](SETUP.md).
+
+### Requirements
+
+| Need | Required? | Why |
+|---|---|---|
+| macOS, Apple Silicon | Recommended | The GPU runs "meaning" code search and the local Explain AI. Intel: works without them (`MLX=off`) |
+| Docker (OrbStack or Docker Desktop) | Yes (way A) | Runs the server. `brew install --cask orbstack` |
+| git, python3, curl, openssl | Yes | Used by setup and the hooks (already on macOS) |
+| `uv` | With MLX | Installs the GPU server (setup does it if Homebrew exists) |
+| Claude Code | Recommended | Main client; gets the hooks below. Codex, Qwen, Junie, GLM work too |
+| Your repos in one folder | For code search | e.g. `~/Desktop/projects`, read-only for the server |
+| Jira API token | Optional | Stories and the "why" behind code |
+| Node 24 + pnpm | Optional | Only to change the dashboard UI |
+
+### What setup connects in Claude Code
+
+| Piece | Where | What it does |
+|---|---|---|
+| MCP server `ai-memory` | `claude mcp` (user scope) | The tools: `recall`, `task_log`, `code_search`, … |
+| SessionStart hook | `~/.claude/settings.json` | Task briefing + newest memories at start and **after compaction** |
+| PreCompact hook | `~/.claude/settings.json` | "Before compaction: …" checkpoint (last recap, last requests, files changed) |
+| SessionEnd hook | `~/.claude/settings.json` | "Session ended: …" note in the task journal |
+| Usage instructions | `~/.claude/CLAUDE.md` (also Codex, Qwen) | When to call `recall`, `remember`, `task_log` |
+
+### Quick fixes (one command each)
+
+| Problem | Command |
+|---|---|
+| Not sure what is missing | `./setup.sh --check` |
+| Hooks gone (another tool rewrote `~/.claude/settings.json`) | `./setup.sh --hooks`, then a new session |
+| Subagents don't use the journal | `./setup.sh --agents ~/Desktop/projects/my-app` (see below) |
+| Anything else | `./setup.sh` (full repair; every file it touches is backed up as `*.bak-aimemory`) |
+
+### Subagents: hand work over through the journal
+
+Claude Code subagents (`<repo>/.claude/agents/*.md`) only see MCP tools listed in their
+`tools:` line, so by default they can't read or write the journal. One command fixes a repo:
+
+```bash
+./setup.sh --agents ~/Desktop/projects/my-app
+git -C ~/Desktop/projects/my-app diff .claude/agents   # review, then commit so teammates get it
+```
+
+It adds `task_resume`, `task_log`, `recall`, `project_rules` and `jira_story` to each agent and a
+short block: *start with `task_resume(branch)`, end with one `task_log` of your result*. Then:
+
+```
+ planner ──task_log(decision: plan)──► journal ◄──task_resume── developer ──task_log(progress)──►
+ reviewer ──task_resume──► sees the plan and what was done
+```
+
+Safe to re-run: agents that already have the block are skipped. Agents without a `tools:` line
+already get every tool; only the block is added. Start a **new** session afterwards (agents load
+at session start). Teammates without ai-memory: the agents say the call failed and carry on.
 
 ## Nix
 
@@ -86,7 +150,16 @@ so it never enters the Nix store:
 }
 ```
 
-`services.ai-memory.hookCommand` is a SessionStart hook that finds the token without a `.env`.
+`services.ai-memory.hookCommand` is the session hook; it finds the token without a `.env`. Wire it
+into Claude Code's `~/.claude/settings.json` three times, like `setup.sh` does:
+
+| Hook | Command |
+|---|---|
+| SessionStart | `hookCommand` |
+| SessionEnd | `hookCommand --end` |
+| PreCompact | `hookCommand --compact` |
+
+`./setup.sh --agents <repo>` works with Nix too (it only edits the repo's agent files).
 
 ## First prompts
 
@@ -226,10 +299,10 @@ Good to know: a deleted memory stays in the repo's **git history**. Settings you
 | `dashboard.py` · `jobs.py` · `backup.py` | Dashboard API + logs + health · stoppable jobs · backups |
 | `sync.py` | Team memory sync through a shared git repo |
 | `projects.py` · `cleanup.py` | Repos connected at run time (`connect_project`, dashboard) · Clean-up tab report + recall counts |
-| `session_hooks.py` | What the session hook gets besides the briefing: memories block, Claude memory-file import, session-end note |
+| `session_hooks.py` | What the session hook gets besides the briefing: memories block, Claude memory-file import, session-end note, pre-compaction checkpoint |
 | `web/` | Dashboard UI (React 19, TypeScript, Vite, TanStack Query), built inside Docker |
 | `mlx-server/` · `scripts/install-mlx.sh` | GPU server (embeddings + local Qwen2.5-Coder) and its installer |
-| `hooks/session-start.sh` | Session hook. Start: injects the `<task-journal>` briefing, the project's newest memories and, in repos not connected yet, a "how to connect it" note (Claude / GLM). Start + end: copies Claude Code's own memory files into ai-memory (private). `--end` (SessionEnd): adds a "Session ended: …" note to the branch's task journal |
+| `hooks/session-start.sh` | Session hook. Start: injects the `<task-journal>` briefing, the project's newest memories and, in repos not connected yet, a "how to connect it" note (Claude / GLM). Start + end: copies Claude Code's own memory files into ai-memory (private). `--end` (SessionEnd): adds a "Session ended: …" note to the branch's task journal. `--compact` (PreCompact): adds a "Before compaction: …" checkpoint (last recap, last requests, files changed), which the briefing after compaction shows |
 | `setup.sh` · `Dockerfile` · `docker-compose.yml` | One-command setup and the container |
 
 ## Development

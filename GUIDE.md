@@ -292,6 +292,20 @@ To search only one repo, start `path_filter` with its name: `path_filter="my-api
 
 Empty output = not a git branch, server down, or nothing to say (never an error).
 
+`setup.sh` adds three Claude Code hooks to `~/.claude/settings.json`:
+
+| Hook | Command | What it does |
+|---|---|---|
+| SessionStart | `session-start.sh` | Injects the briefing and the newest memories (also right after compaction) |
+| PreCompact | `session-start.sh --compact` | Logs "Before compaction: …" (last recap, last requests, files changed since the last compaction) to the branch's task, so the briefing after compaction shows where the work was |
+| SessionEnd | `session-start.sh --end` | Logs "Session ended: …" |
+
+The journal entries are only written on a branch that has a task (e.g. `feature-PROJ-123`).
+
+**Subagents** (`.claude/agents/*.md`) see ai-memory only if their `tools:` line lists the tools, e.g. `mcp__ai-memory__task_resume, mcp__ai-memory__task_log, mcp__ai-memory__recall, mcp__ai-memory__project_rules, mcp__ai-memory__jira_story`. Tell them in the prompt to start with `task_resume(branch)` and end with one `task_log` of their result: the next agent then reads the plan or verdict from the journal instead of from a pasted prompt. `./setup.sh --agents <repo>` does both for every agent in a repo.
+
+Hooks missing (another tool rewrote `~/.claude/settings.json`)? `./setup.sh --check` shows it, `./setup.sh --hooks` adds them back.
+
 ---
 
 ## 8. AI tools — how each connects
@@ -369,7 +383,7 @@ MLX server (environment of the service): `MCS_LLM_MODEL` (default Qwen2.5-Coder-
 | Docker paused / quit | Start / unpause Docker; ai-memory comes back by itself |
 | "keyword results only" / **MLX down** in the dashboard | `scripts/install-mlx.sh` (repairs + restarts), then `tail ~/Library/Logs/mlx-embed.log` |
 | Explain says "local model unavailable" | Same as above (MLX server down) |
-| No `<task-journal>` at session start | Not on a git branch? Test the hook (7.7). ZCode: hook approved? |
+| No `<task-journal>` at session start | `./setup.sh --check` (hooks missing → `./setup.sh --hooks`). Not on a git branch? Test the hook (7.7). ZCode: hook approved? |
 | No briefing on my ticket branch | Branch name must contain the key (e.g. `feature-PROJ-142`) with a prefix from `AUTO_TASK_PREFIXES` |
 | Story outdated | *"jira_story PROJ-… with refresh"* or dashboard **Sync now** |
 | `401 unauthorized` in an AI tool | Its token ≠ `MEMORY_TOKEN` in `.env` → re-run `./setup.sh` |

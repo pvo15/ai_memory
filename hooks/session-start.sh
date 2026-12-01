@@ -4,6 +4,7 @@
 #   session-start.sh          SessionStart, Claude Code (~/.claude/settings.json): plain text on stdout
 #   session-start.sh --json   SessionStart, ZCode / GLM (<repo>/.zcode/config.json): JSON on stdout
 #   session-start.sh --end    SessionEnd, Claude Code: prints nothing
+#   session-start.sh --compact  PreCompact, Claude Code: prints nothing
 #
 # At start: injects the task briefing, the project's newest memories, and (in a repo ai-memory
 # doesn't read yet) a "how to connect it" note. Runs on startup, resume, /clear and after
@@ -11,6 +12,8 @@
 # At start and end: copies Claude Code's own memory files for this folder into ai-memory, so the
 # other AI tools see them too (one memory store).
 # At end: adds a short "Session ended: ..." note to the branch's task journal.
+# Before compaction: adds "Before compaction: ..." (last recap, last requests, files changed), so
+# the briefing injected right after compaction shows where the work was.
 # The client passes JSON on stdin (we use "cwd" and, at the end, "transcript_path").
 # We never fail the session: any problem -> print nothing, exit 0.
 set -uo pipefail
@@ -21,6 +24,7 @@ for a in "$@"; do
   case "$a" in
     --json) FORMAT=json ;;
     --end) MODE=end ;;
+    --compact) MODE=compact ;;
   esac
 done
 
@@ -71,33 +75,62 @@ for p in (cwd, top, repo):
 PY
 fi
 
-if [ "$MODE" = end ]; then
+if [ "$MODE" = end ] || [ "$MODE" = compact ]; then
   # Where the session stopped: the last wrap-up recap (Claude desktop app), else the last reply.
+  # Before compaction also: the user's last requests and the files changed (Edit/Write).
   TRANSCRIPT="$(field transcript_path)"
   [ -f "$TRANSCRIPT" ] || exit 0
-  python3 - "$TRANSCRIPT" "$BRANCH" <<'PY' 2>/dev/null | post /context/session-end
-import json, sys
-path, branch = sys.argv[1:3]
+  python3 - "$TRANSCRIPT" "$BRANCH" "$MODE" "${TOP:-$CWD}" <<'PY' 2>/dev/null | post /context/session-end
+import json, os, sys
+path, branch, mode, top = sys.argv[1:5]
 recap = text = ""
+requests, files = [], []
 with open(path, encoding="utf-8", errors="replace") as f:
     for line in f:
-        if '"assistant"' not in line:
+        boundary = '"compact_boundary"' in line
+        if '"assistant"' not in line and not (mode == "compact" and ('"user"' in line or boundary)):
             continue
         try:
             d = json.loads(line)
         except Exception:
             continue
-        if d.get("type") != "assistant" or d.get("isSidechain"):
+        if boundary and d.get("subtype") == "compact_boundary":
+            requests, files = [], []  # only what happened since the last compaction
             continue
-        for b in (d.get("message") or {}).get("content") or []:
+        if d.get("isSidechain") or d.get("isMeta") or d.get("isCompactSummary"):
+            continue
+        content = (d.get("message") or {}).get("content")
+        if d.get("type") == "user":
+            # a typed request (not a tool result, command output or system reminder)
+            blocks = [content] if isinstance(content, str) else [
+                b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
+            typed = " ".join(t.strip() for t in blocks if t.strip() and not t.lstrip().startswith("<"))
+            if typed:
+                requests.append(typed[:300])
+            continue
+        if d.get("type") != "assistant":
+            continue
+        for b in content or []:
             if not isinstance(b, dict):
                 continue
             if b.get("type") == "tool_use" and b.get("name", "").endswith("__wrap_up"):
                 recap = (b.get("input") or {}).get("recap", "") or recap
+            elif b.get("type") == "tool_use" and b.get("name") in ("Edit", "Write", "NotebookEdit"):
+                fp = (b.get("input") or {}).get("file_path") or (b.get("input") or {}).get("notebook_path") or ""
+                if fp.startswith(top.rstrip("/") + "/"):  # files of this repo only, repo-relative
+                    rel = os.path.relpath(fp, top)
+                    if rel in files:
+                        files.remove(rel)
+                    files.append(rel)
             elif b.get("type") == "text" and b.get("text", "").strip():
                 text = b["text"]
 note = (recap or text).strip()
-if note:
+if mode == "compact":
+    if note or requests or files:
+        print(json.dumps({"branch": branch, "event": "compact", "note": note[:2000],
+                          "requests": requests[-3:], "files": files[-30:],
+                          "source": "claude-code (before compaction)"}))
+elif note:
     print(json.dumps({"branch": branch, "note": note[:2000], "source": "claude-code (session end)"}))
 PY
   exit 0

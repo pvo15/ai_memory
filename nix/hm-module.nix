@@ -207,7 +207,9 @@ in
         the token from the file the service writes at start, so it prints nothing while the
         service has not run yet. Append `--json` for clients that expect JSON output. Use it
         with `--end` as the SessionEnd hook too: it adds a short "where the session stopped"
-        note to the task journal. Both copy Claude Code's own memory files into ai-memory.
+        note to the task journal. With `--compact` as the PreCompact hook it logs a checkpoint
+        (last recap, last requests, files changed) before the context is compacted. All copy
+        Claude Code's own memory files into ai-memory.
       '';
     };
   };

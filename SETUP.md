@@ -44,7 +44,8 @@ cd ai-memory
  2 creates .env                  → your own MEMORY_TOKEN, repos, Jira (file is private, chmod 600)
  3 installs the MLX GPU server   → macOS service, starts at login, restarts on crash
  4 builds + starts ai-memory     → Docker container on http://localhost:8765
- 5 connects Claude Code          → MCP server + session hooks (task briefing + memories at start, journal note at end)
+ 5 connects Claude Code          → MCP server + hooks (briefing + memories at start and after compaction,
+                                   checkpoint before compaction, journal note at end)
  6 connects Codex, Qwen, Junie   → if installed
  7 connects GLM / ZCode          → if installed
  8 adds usage instructions       → ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.qwen/QWEN.md
@@ -52,6 +53,15 @@ cd ai-memory
 ```
 
 Safe to re-run any time. Every config it touches is backed up first (`*.bak-aimemory`).
+
+Smaller jobs, one command each:
+
+| Command | What it does |
+|---|---|
+| `./setup.sh --check` | Checks server, MLX, MCP, the 3 hooks, instructions, Jira, team sync. Changes nothing |
+| `./setup.sh --hooks` | Only re-adds the Claude Code hooks (start, end, pre-compact) |
+| `./setup.sh --agents <repo>` | Gives the repo's subagents the ai-memory journal tools ([README → Subagents](README.md#subagents-hand-work-over-through-the-journal)) |
+| `./setup.sh --help` | Lists these |
 
 ### After setup
 
@@ -65,6 +75,7 @@ Safe to re-run any time. Every config it touches is backed up first (`*.bak-aime
 ### Check it works
 
 ```bash
+./setup.sh --check                                                     # all ✓ ?
 curl -s http://localhost:8765/health                                   # → ok
 curl -s http://127.0.0.1:18765/health                                  # → MLX server json
 docker logs ai-memory 2>&1 | grep -E 'auto-index|auto-sync|auto-backup'

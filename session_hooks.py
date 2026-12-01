@@ -7,6 +7,9 @@
   One memory store: files that change are updated, files that are deleted are removed.
 - session_end: when a Claude Code session ends on a ticket branch, a short note of where it
   stopped goes into that task's journal, so the next session (any AI) can pick it up.
+  The same call with event="compact" (PreCompact hook) saves a checkpoint just before the
+  context is compacted: the last recap, the last requests and the files changed. The briefing
+  injected after compaction then shows it under "Recent activity".
 """
 import hashlib
 import os
@@ -22,6 +25,8 @@ FILE_SOURCE = "claude-file"  # `source` of memories copied from Claude Code memo
 MAX_FILES = 200
 MAX_FILE_CHARS = 20_000
 MAX_NOTE_CHARS = 600
+MAX_REQUESTS = 3
+MAX_FILES_TOUCHED = 30
 
 
 def _projects(project: str) -> list[str]:
@@ -138,12 +143,26 @@ def _task_for(con, branch: str):
 
 
 def session_end(db, payload: dict) -> str:
-    """payload: {"branch", "note", "source"}. Adds "Session ended: <note>" to the task's journal."""
+    """payload: {"branch", "note", "source"} -> "Session ended: <note>" in the task's journal.
+    With "event": "compact" (PreCompact hook) it also takes "requests" (the user's last requests)
+    and "files" (files changed in the session) and logs "Before compaction: ...", adding the
+    files to the task's "Files touched"."""
     branch = str(payload.get("branch") or "").strip()
     note = _one_line(str(payload.get("note") or ""), MAX_NOTE_CHARS)
-    if not branch or not note:
+    compact = payload.get("event") == "compact"
+    reqs = [_one_line(str(r), 200) for r in (payload.get("requests") or [])[-MAX_REQUESTS:] if str(r).strip()]
+    files = [str(f).strip() for f in (payload.get("files") or []) if str(f).strip()]
+    if not branch or not (note or (compact and (reqs or files))):
         return "nothing to log"
-    content = f"Session ended: {note}"
+    if compact:
+        parts = [f"last state: {note}"] if note else []
+        if reqs:
+            parts.append("last requests: " + " | ".join(reqs))
+        if files:
+            parts.append(f"files changed: {', '.join(files[-10:])}")
+        content = "Before compaction: " + "; ".join(parts)
+    else:
+        content = f"Session ended: {note}"
     with closing(db()) as con, con:
         t = _task_for(con, branch)
         if t is None:
@@ -153,7 +172,11 @@ def session_end(db, payload: dict) -> str:
         if last and last["content"] == content:
             return "already logged"
         now = time.time()
+        default_source = "pre-compact hook" if compact else "session-end hook"
         con.execute("INSERT INTO task_log(task_key,kind,content,source,created_at) VALUES (?,?,?,?,?)",
-                    (t["key"], "note", content, str(payload.get("source") or "session-end hook"), now))
+                    (t["key"], "note", content, str(payload.get("source") or default_source), now))
         con.execute("UPDATE tasks SET updated_at=? WHERE key=?", (now, t["key"]))
+        if compact and files:
+            con.execute("UPDATE tasks SET files=? WHERE key=?",
+                        (tasks.merge_files(t["files"] or "", files[-MAX_FILES_TOUCHED:]), t["key"]))
     return f"logged for {t['key']}"
