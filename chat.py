@@ -2,14 +2,15 @@
 transfer form use?"), answered from what ai-memory already holds:
 
     Jira    the story, its parent, subtasks, child stories and linked issues (cached stories)
+    PRDs    the Confluence pages the story links to (PRD, user stories, cross review): the
+            sections that match the question; or the cached pages that match it best
     Code    the files each ticket's commits changed, in every linked repo (web + API),
             plus the code chunks that best match the question
     Journal decisions recorded for the ticket
 
 gather() builds that material; the dashboard streams the answer from the local model
 (MLX helper /api/generate) or from Claude through the same helper (/api/claude, which runs
-the Claude Code CLI with your own login). PRDs (Confluence pages) are a planned extra source:
-add them as one more section in gather().
+the Claude Code CLI with your own login).
 """
 import json
 import re
@@ -18,6 +19,7 @@ import urllib.request
 from contextlib import closing
 
 import codesearch
+import confluence
 import jira
 import tasks
 
@@ -25,18 +27,23 @@ KEY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+-\d+)\b")
 
 SYSTEM = (
     "You help a product owner understand tasks and the product. Use ONLY the material given "
-    "(Jira stories and their links, recorded decisions, the files each ticket changed, code excerpts). "
+    "(Jira stories and their links, PRD / user-story pages from Confluence, recorded decisions, the files "
+    "each ticket changed, code excerpts). "
     "Write for a non-developer: short paragraphs or bullets, plain words, no code unless asked.\n"
     "- Dependencies: say what the task belongs to (parent), what it is split into (subtasks / child "
     "stories), what it blocks or is blocked by (links), and the status of each.\n"
     "- Code: say which parts of the app are involved, frontend (screens, components) and backend "
     "(endpoints, services), naming the main files briefly.\n"
-    "- Cite Jira keys (BBPT-123) for every claim about scope or status.\n"
+    "- Cite Jira keys (BBPT-123) for every claim about scope or status, and the PRD page title for "
+    "requirements taken from it.\n"
     "- If the material does not answer something, say it is not recorded instead of guessing."
 )
 
 # How much material each model gets (characters): the local model is small and slower on long input.
-BUDGET = {"local": 9000, "claude": 40000}
+BUDGET = {"local": 9000, "claude": 60000}
+DOC_CHARS = {"local": 1800, "claude": 9000}  # per Confluence page
+DOC_PAGES = {"local": 2, "claude": 5}
+MIN_DOC_CHARS = 50  # skip pages that are empty in Confluence (only a diagram or a blank template)
 
 
 def _wanted_key(k: str) -> bool:
@@ -135,7 +142,10 @@ def gather(db, question: str, history: list[dict] | None = None, model: str = "l
     budget = BUDGET.get(model, BUDGET["local"])
     story_chars = 1500 if model == "local" else 5000
     earlier = " ".join(h.get("q", "") for h in (history or [])[-3:])
-    keys = keys_in(question) or keys_in(earlier)  # follow-ups ("and its subtasks?") reuse the last ticket
+    last_answer = (history or [{}])[-1].get("a", "") if history else ""
+    # Follow-ups ("and which of those have backend subtasks?") reuse the tickets of the earlier
+    # questions, or else the first tickets the last answer named.
+    keys = keys_in(question) or keys_in(earlier) or keys_in(last_answer)[:3]
     matched = False
     with closing(db()) as con:
         if not keys:
@@ -146,7 +156,9 @@ def gather(db, question: str, history: list[dict] | None = None, model: str = "l
             jira.get_story(db, k)
 
     parts: list[str] = []
-    sources = {"stories": [], "files": [], "code": []}
+    sources = {"stories": [], "files": [], "code": [], "docs": []}
+    words = set(re.findall(r"[a-z0-9]{3,}", question.lower()))
+    pages: list = []
     with closing(db()) as con:
         for k in keys:
             r = _cached(con, k)
@@ -171,6 +183,29 @@ def gather(db, question: str, history: list[dict] | None = None, model: str = "l
                     if item not in sources["files"]:
                         sources["files"].append(item)
             parts.append("\n\n".join(sec))
+            for pg in confluence.linked_pages(db, (r["text"] or "") + " " + (r["raw"] or "")):
+                if all(pg["url"] != x["url"] for x in pages) and len(pg["text"]) >= MIN_DOC_CHARS:
+                    pages.append(pg)
+                    words |= set(re.findall(r"[a-z0-9]{3,}", (r["summary"] or "").lower()))
+
+    # The cached pages (Jira-linked or from dashboard sources) that match best, searched by the
+    # question's words and the stories' titles (not by ticket keys). When the tickets were only
+    # guessed from words, the search is the better guess, so its pages go first; when a ticket
+    # was named, its own linked pages go first and the search fills the free slots.
+    found = [pg for pg in confluence.search(db, KEY_RE.sub(" ", question), DOC_PAGES.get(model, 2) + len(pages),
+                                            hint=" ".join(s["summary"] for s in sources["stories"]))
+             if len(pg["text"]) >= MIN_DOC_CHARS]
+    linked, pages = pages, []
+    for pg in (found + linked if matched else linked + found):
+        if all(pg["url"] != x["url"] for x in pages):
+            pages.append(pg)
+    docs = []
+    for pg in pages[:DOC_PAGES.get(model, 2)]:
+        docs.append(f"## Confluence: {pg['title']}\n{pg['url']}\n\n"
+                    + confluence.relevant(pg["text"], words, DOC_CHARS.get(model, 1800)))
+        sources["docs"].append({"title": pg["title"], "url": pg["url"]})
+    if docs:
+        parts.append("# Product documents (Confluence)\n\n" + "\n\n".join(docs))
 
     # Search code by what the tickets are about, not by their keys: keys mostly match agent
     # instructions and docs that mention tickets.

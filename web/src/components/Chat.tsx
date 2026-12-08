@@ -2,7 +2,7 @@
 // status, and which frontend / backend code a ticket touches. The server gathers Jira stories
 // with their links, recorded decisions, the files each ticket changed (web + API) and matching
 // code, then the local model or Claude (through the Claude Code CLI on this Mac) answers.
-import { FileCode2, MessageCircle, Send, Square, Ticket, Trash2, X } from 'lucide-react';
+import { FileCode2, FileText, MessageCircle, Send, Square, Ticket, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { apiStream } from '../api/client';
@@ -22,7 +22,7 @@ const STORE = 'aimem_chat';
 const EXAMPLES = [
     'What does BBPT-1688 depend on, and what is its status?',
     'Which frontend and backend code does BBPT-1537 touch?',
-    'How do payment templates work?',
+    'How do approvals with first and second signer work?',
 ];
 
 function load(): Turn[] {
@@ -38,13 +38,19 @@ function load(): Turn[] {
 function Sources({ s }: { s: ChatSources }) {
     const files = [...s.files.map((f) => `${f.project}/${f.file}`), ...s.code.map((c) => `${c.project}/${c.file}:${c.start}`)];
     const unique = [...new Set(files)];
-    if (!s.stories.length && !unique.length) return null;
+    const docs = s.docs ?? []; // answers saved before PRDs were a source have none
+    if (!s.stories.length && !unique.length && !docs.length) return null;
     return (
         <div className="chat-sources">
             {s.stories.map((st) => (
                 <span key={st.key} className="tag" title={st.summary}>
                     <Ticket size={11} /> {st.key} · {st.status}
                 </span>
+            ))}
+            {docs.map((d) => (
+                <a key={d.url} className="tag" href={d.url} target="_blank" rel="noopener noreferrer" title="Open in Confluence">
+                    <FileText size={11} /> {d.title}
+                </a>
             ))}
             {!!unique.length && (
                 <details>
@@ -157,8 +163,8 @@ export function ChatWidget() {
                 {!turns.length && (
                     <div className="chat-empty">
                         <p className="muted small">
-                            Answers come from Jira stories and their links, recorded decisions, and the web + API code each ticket
-                            changed. Try:
+                            Answers come from Jira stories and their links, the PRD and user-story pages they link to in Confluence,
+                            recorded decisions, and the web + API code each ticket changed. Try:
                         </p>
                         {EXAMPLES.map((e) => (
                             <button key={e} className="btn small chat-example" onClick={() => void ask(e)}>{e}</button>

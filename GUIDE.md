@@ -118,6 +118,7 @@ must be re-trained after every change; this always reads the real, current sourc
 | | `task_list` / `task_set_status` | List / pause, finish, reopen |
 | 🎫 Jira | `jira_story` / `search_stories` | One story / search all cached stories |
 | | `jira_sync` | Collect now (normally automatic) |
+| | `confluence_page` | A Confluence page (PRD, user stories) from its link; `query` keeps only the matching sections |
 | 📐 Rules | `project_rules` | Architecture & style rules by topic, e.g. `"sx spacing"` |
 | 🔎 Code | `code_search` | By meaning or name; each result shows the tickets behind the file |
 | | `find_files` | By file **name / path** (fuzzy, like "Go to file") with the tickets behind each file |
@@ -145,7 +146,7 @@ Same server, same port, **logged in automatically** (nothing to paste).
 | Tab | What you see / do |
 |---|---|
 | **Overview** | **Health** (8 checks: server, database, MLX GPU, Jira, code index, backups, errors, disk) and **Running jobs** with a **Stop** button each (re-index, Jira sync, backup, AI explanation; stops safely between steps, saved work is kept, the next run continues). Then counts; schedules with **Sync now / Re-index / Backup now**; **Connected folders** with **Connect a repo** / **Disconnect**; charts |
-| **Jira** | Search & filter cached issues → story + the commits that implemented it |
+| **Jira** | **Confluence sources** card (add a folder / page / space link to sync for the chat) · search & filter cached issues → story + the commits that implemented it |
 | **Code** | Toggle **Code** (by meaning or name) / **Files** (by file path, like "Go to file": name, folder, several words, initials like `ptp` = PaymentTemplatesPanel). Results show the "Why:" tickets; open a file to read it with line numbers and recent commits. **Select lines** anywhere → **Explain N lines** → location, git blame, story and a **local AI** explanation. Also **Explain this**, **Explain file**, **Paste code** |
 | **Memories** | Browse / search saved facts · filter Mine shared / Mine private / From team · **Shared / Private** button per memory · **Team sync** card with **Sync now** |
 | **Clean-up** | **Stale tasks** (active, nothing logged for 7+ days) with **Done / Pause** · **Possible duplicates** (most words of one memory are also in another — often the same fact saved twice in different words) and **Never recalled** (older than 14 days, never returned by `recall` since counting started) with **Delete** (asks first; teammates' memories and Claude file copies can't be deleted here) |
@@ -158,6 +159,7 @@ depends on, its status, which frontend and backend code it touches, how a featur
 
 ```
 question ─► chat.py gathers:  Jira story + parent / subtasks / child stories / links (cached stories)
+                              PRD / user-story pages the story links to in Confluence (matching sections)
                               decisions from the task journal
                               files changed by the ticket's commits, per repo (web + API)
                               code that matches the question (all linked repos)
@@ -172,7 +174,8 @@ question ─► chat.py gathers:  Jira story + parent / subtasks / child stories
 | Claude needs | the helper updated (`scripts/install-mlx.sh`) and the CLI signed in once: `claude auth login` (or `claude setup-token` + `CLAUDE_CODE_OAUTH_TOKEN` in the LaunchAgent) |
 | Claude is locked down | no tools, no MCP servers, no hooks or user settings, no saved session: it only reads the material and writes text |
 | Turn Claude off | `CLAUDE_CHAT=off` in the LaunchAgent's `EnvironmentVariables`; `CLAUDE_CHAT_MODEL` picks the model (default `sonnet`; `opus` for deeper answers), `CLAUDE_BIN` the CLI path |
-| Coming later | PRDs (the Confluence pages stories link to) as one more source |
+| PRDs | Confluence pages linked from cached stories (pages and folders) are fetched in the background and refreshed every 6 h; free slots are filled with the cached pages that match the question best (a page whose **title** matches counts most) |
+| More Confluence | **Jira tab → Confluence sources**: paste a folder, page or space link → **Add**. Every page under it (sub-folders and child pages too, up to 500) is synced now and every 6 h. **Sync** fetches new/changed pages now; **Remove** drops the source and its cached pages (nothing changes in Confluence). The site of a link you add here is allowed automatically (`*.atlassian.net` only) |
 
 Header: **server · MLX · Jira** health with ✓ / ! / ✕, plus an overall **all healthy / N issues** pill (hover for details, shows running jobs), live refresh, light/dark.
 
@@ -357,7 +360,8 @@ ai-memory/
 ├── codesearch.py           code search: smart chunks, MLX vectors, hybrid ranking
 ├── githistory.py           file ⇄ commit ⇄ ticket, explain_code, file_history
 ├── snippet.py              pasted code → locate + line blame + stories (explain_snippet)
-├── chat.py                 product chat: Jira dependencies + decisions + ticket files + code
+├── chat.py                 product chat: Jira dependencies + PRDs + decisions + ticket files + code
+├── confluence.py           Confluence pages linked from Jira: fetch, cache, search
 ├── backup.py               weekday backups
 ├── dashboard.py            dashboard API, serves the web app, log capture
 ├── web/                    dashboard: React 19 + TypeScript + Vite + TanStack Query
@@ -387,6 +391,9 @@ Edit `.env`, then `docker compose up -d`. Full list with comments: `.env.example
 | `JIRA_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` | — | Your Jira access (optional) |
 | `JIRA_SYNC_PROJECT` / `_DAYS` / `_INTERVAL_HOURS` / `_TYPES` | — (no daily sync) / `90` / `24` / business types | What and how often to sync |
 | `AUTO_TASK_PREFIXES` | = `JIRA_SYNC_PROJECT` | Ticket prefixes that get a journal automatically from the branch (`*` = any) |
+| `CONFLUENCE_SITES` | the `JIRA_URL` site | Sites whose Confluence pages may be read (chat, `confluence_page`); your login is sent there, so list only your own. Sources added on the dashboard add their site automatically |
+| `CONFLUENCE_MAX_SOURCE_PAGES` | `500` | Most pages synced per dashboard source |
+| `CONFLUENCE_EMAIL` / `CONFLUENCE_API_TOKEN` | = Jira login | Only if Confluence needs another login |
 | `CODE_REINDEX_SECONDS` | `600` | Code + git refresh (`0` = off) |
 | `CODE_TEST_PENALTY` | `0.5` | Test files rank lower unless you ask about tests |
 | `STALE_TASK_DAYS` / `NEVER_RECALLED_DAYS` | `7` / `14` | Clean-up tab: when an active task counts as stale; how old an unrecalled memory must be to be listed |

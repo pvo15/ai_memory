@@ -14,10 +14,11 @@ Your data is one SQLite file and never leaves your Mac.
 | 👥 **Team sync** | Share memories with teammates through a git repo; personal ones stay private ([how to set it up](#team-sync)) |
 | 📒 **Task journal** | Per Jira ticket: current state, next steps, decisions. Created automatically when you open a session on a branch like `feature-PROJ-142` |
 | 🎫 **Jira** | Stories fetched on demand and cached, with a daily sync and search across all stories |
+| 📄 **Confluence** | PRD / user-story pages linked from stories, plus whole folders, pages or spaces you add on the dashboard (Jira tab → Confluence sources), synced every 6 h for the chat and `confluence_page` |
 | 📐 **Project rules** | `CLAUDE.md`, `AGENTS.md`, `.junie/guidelines.md`, `docs/`, agent files, searchable by topic |
 | 🔎 **Code search** | By meaning (GPU embeddings) and by name, plus fuzzy file search (`ptp` → `PaymentTemplatesPanel`) |
 | 🕰 **"Why" layer** | Paste code → the commits that wrote those exact lines → their Jira story |
-| 💬 **Product chat** | **Ask** window on every dashboard tab: "what does PROJ-142 depend on?", "which frontend and backend code does it touch?". Answers from Jira (story, parent, subtasks, links), decisions and the code each ticket changed in all linked repos. Local model by default, or Claude through your own Claude Code login (no API key) |
+| 💬 **Product chat** | **Ask** window on every dashboard tab: "what does PROJ-142 depend on?", "which frontend and backend code does it touch?". Answers from Jira (story, parent, subtasks, links), the PRD / user-story pages stories link to in Confluence, decisions and the code each ticket changed in all linked repos. Local model by default, or Claude through your own Claude Code login (no API key) |
 | 🔌 **Connect repos** | Pick a repo from your projects folder on the dashboard (or ask the AI) — indexed at once, no `.env` edit, no restart |
 | 🧹 **Clean-up** | Dashboard tab listing stale tasks, near-duplicate memories and memories `recall` never returns, with Done / Pause / Delete |
 | 📊 **Dashboard** | http://localhost:8765/ui: health, running jobs, connected repos, Jira, code + local AI explain, memories, clean-up, backups, logs, cheat sheet |
@@ -297,7 +298,7 @@ Good to know: a deleted memory stays in the repo's **git history**. Settings you
 | `memory_server.py` | Server entry: MCP tools, auth (token + dashboard cookie), `/context`, schedulers |
 | `tasks.py` · `jira.py` · `rules.py` | Task journal · Jira fetch/cache/sync · project rules |
 | `codesearch.py` · `githistory.py` · `snippet.py` | Code index + search · git history · pasted-code explain |
-| `chat.py` | Product chat: gathers Jira dependencies, decisions, ticket files (web + API) and matching code for a question |
+| `chat.py` · `confluence.py` | Product chat: gathers Jira dependencies, PRD pages, decisions, ticket files (web + API) and matching code · Confluence pages linked from Jira (fetch, cache, search, `confluence_page`) |
 | `dashboard.py` · `jobs.py` · `backup.py` | Dashboard API + logs + health · stoppable jobs · backups |
 | `sync.py` | Team memory sync through a shared git repo |
 | `projects.py` · `cleanup.py` | Repos connected at run time (`connect_project`, dashboard) · Clean-up tab report + recall counts |

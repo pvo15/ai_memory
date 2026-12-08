@@ -19,6 +19,7 @@ You have an `ai-memory` MCP server that is shared with my other AI tools (Claude
 
 **Business context & rules**
 - `jira_story(key)` for the story and acceptance criteria; `search_stories` across stories seen before.
+- `confluence_page(url, query)` for a PRD / user-story page a story links to (only the sections matching `query`).
 - `project_rules(project, topic)` for architecture, code style, conventions and agent roles — check it before writing code.
 
 **Code**

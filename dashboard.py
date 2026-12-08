@@ -769,6 +769,23 @@ async def handle_api(db, scope, send, receive=None):
                 ok, msg = await run(projects.disconnect, db, name)
             return await _send_json(send, {"ok": ok, "message": msg} if ok else {"ok": False, "error": msg},
                                     200 if ok else 400)
+        if path == "/api/confluence/sources":
+            import confluence
+            return await _send_json(send, await run(confluence.list_sources, db))
+        if path in ("/api/confluence/sources/add", "/api/confluence/sources/remove",
+                    "/api/confluence/sources/sync") and method == "POST":
+            import confluence
+            body = await _read_body(receive)
+            if path.endswith("/add"):
+                ok, msg = await run(confluence.add_source, db, str(body.get("url", "")))
+            elif path.endswith("/remove"):
+                ok, msg = await run(confluence.remove_source, db, int(body.get("id", 0)))
+            else:  # sync now, in the background (shows in Running jobs)
+                sid = int(body.get("id", 0))
+                threading.Thread(target=confluence.sync_source, args=(db, sid), daemon=True).start()
+                ok, msg = True, "Syncing in the background."
+            return await _send_json(send, {"ok": ok, "message": msg} if ok else {"ok": False, "error": msg},
+                                    200 if ok else 400)
         if path.startswith("/api/action/") and method == "POST":
             return await _send_json(send, run_action(db, path.rsplit("/", 1)[-1]))
         return await _send_json(send, {"error": "not found"}, 404)

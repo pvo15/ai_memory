@@ -311,4 +311,29 @@ export interface ChatSources {
     stories: { key: string; summary: string; status: string }[];
     files: { project: string; file: string }[];
     code: { project: string; file: string; start: number; end: number }[];
+    /** Confluence pages (PRDs, user stories) the answer used */
+    docs: { title: string; url: string }[];
+}
+
+/** A Confluence folder / page / space added on the dashboard; every page under it is synced. */
+export interface ConfluenceSource {
+    id: number;
+    url: string;
+    site: string;
+    kind: 'folder' | 'page' | 'space';
+    ref: string;
+    title: string;
+    pages: number;
+    error: string;
+    added_at: number;
+    synced_at: number | null;
+    syncing: boolean;
+}
+
+export interface ConfluenceSources {
+    sources: ConfluenceSource[];
+    /** sites that may be read: CONFLUENCE_SITES + the sites of added sources */
+    sites: string[];
+    login: boolean;
+    cached_pages: number;
 }

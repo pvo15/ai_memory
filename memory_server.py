@@ -287,6 +287,7 @@ def set_memory_private(id: int, private: bool = True) -> str:
 # ---------------------------------------------------------------- extra modules
 import tasks  # noqa: E402  (needs `mcp` and `db` defined above)
 import jira  # noqa: E402
+import confluence  # noqa: E402
 import rules  # noqa: E402
 import codesearch  # noqa: E402
 import githistory  # noqa: E402
@@ -297,6 +298,7 @@ import projects  # noqa: E402
 
 tasks.register(mcp, db)
 jira.register(mcp, db)
+confluence.register(mcp, db)  # PRD / user-story pages linked from Jira stories
 rules.register(mcp, db)
 codesearch.register(mcp, db)
 githistory.register(mcp, db)  # after codesearch: adds the "Why:" line to its results
@@ -564,6 +566,7 @@ def main() -> None:
     # Background jobs live only in the long-running HTTP server, never in the
     # short-lived `--stdio` copies that Codex/Junie start via `docker exec`.
     jira.start_scheduler(db)
+    confluence.start_scheduler(db)
     import backup
     backup.start_scheduler(DB_PATH)
     githistory.start_scheduler(db)

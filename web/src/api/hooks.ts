@@ -6,6 +6,7 @@ import type {
     AvailableRepo,
     BackupFile,
     ChatModel,
+    ConfluenceSources,
     Cleanup,
     CodeSearch,
     Explanation,
@@ -230,3 +231,24 @@ export const useChatModels = (enabled: boolean) =>
         enabled,
         staleTime: 15_000,
     });
+
+/** Confluence folders / pages / spaces synced for the chat (polls while one is syncing). */
+export const useConfluenceSources = () =>
+    useQuery({
+        queryKey: ['confluence-sources'],
+        queryFn: () => apiFetch<ConfluenceSources>('/api/confluence/sources'),
+        refetchInterval: (q) => (q.state.data?.sources.some((s) => s.syncing) ? 2000 : false),
+    });
+
+export function useConfluenceSourceAction() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (v: { action: 'add'; url: string } | { action: 'remove' | 'sync'; id: number }) =>
+            postJson<Result>(`/api/confluence/sources/${v.action}`, v.action === 'add' ? { url: v.url } : { id: v.id }),
+        onSettled: () => {
+            // the sync starts in a thread: look again shortly so the "syncing" state shows
+            void qc.invalidateQueries({ queryKey: ['confluence-sources'] });
+            setTimeout(() => void qc.invalidateQueries({ queryKey: ['confluence-sources'] }), 800);
+        },
+    });
+}

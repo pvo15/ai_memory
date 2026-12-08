@@ -2,6 +2,7 @@ import { Search } from 'lucide-react';
 import { useState } from 'react';
 
 import { useJira, useJiraStory, useOverview } from '../api/hooks';
+import { ConfluenceSources } from '../components/ConfluenceSources';
 import { Markdown } from '../components/Markdown';
 import { Card, Empty, Tag, useDebounced } from '../components/ui';
 import { ago } from '../lib/format';
@@ -17,6 +18,7 @@ export function JiraPage() {
 
     return (
         <div className="page">
+            <ConfluenceSources />
             <Card>
                 <div className="row">
                     <Search size={16} className="muted" aria-hidden />
