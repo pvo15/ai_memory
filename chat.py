@@ -1,0 +1,217 @@
+"""Chat for product questions ("what does BBPT-1688 depend on?", "which code does the
+transfer form use?"), answered from what ai-memory already holds:
+
+    Jira    the story, its parent, subtasks, child stories and linked issues (cached stories)
+    Code    the files each ticket's commits changed, in every linked repo (web + API),
+            plus the code chunks that best match the question
+    Journal decisions recorded for the ticket
+
+gather() builds that material; the dashboard streams the answer from the local model
+(MLX helper /api/generate) or from Claude through the same helper (/api/claude, which runs
+the Claude Code CLI with your own login). PRDs (Confluence pages) are a planned extra source:
+add them as one more section in gather().
+"""
+import json
+import re
+import time
+import urllib.request
+from contextlib import closing
+
+import codesearch
+import jira
+import tasks
+
+KEY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+-\d+)\b")
+
+SYSTEM = (
+    "You help a product owner understand tasks and the product. Use ONLY the material given "
+    "(Jira stories and their links, recorded decisions, the files each ticket changed, code excerpts). "
+    "Write for a non-developer: short paragraphs or bullets, plain words, no code unless asked.\n"
+    "- Dependencies: say what the task belongs to (parent), what it is split into (subtasks / child "
+    "stories), what it blocks or is blocked by (links), and the status of each.\n"
+    "- Code: say which parts of the app are involved, frontend (screens, components) and backend "
+    "(endpoints, services), naming the main files briefly.\n"
+    "- Cite Jira keys (BBPT-123) for every claim about scope or status.\n"
+    "- If the material does not answer something, say it is not recorded instead of guessing."
+)
+
+# How much material each model gets (characters): the local model is small and slower on long input.
+BUDGET = {"local": 9000, "claude": 40000}
+
+
+def _wanted_key(k: str) -> bool:
+    return not tasks.AUTO_PREFIXES or k.split("-")[0] in tasks.AUTO_PREFIXES
+
+
+def keys_in(text: str) -> list[str]:
+    out: list[str] = []
+    for k in KEY_RE.findall(text or ""):
+        k = tasks.norm_key(k)
+        if _wanted_key(k) and k not in out:
+            out.append(k)
+    return out
+
+
+def _cached(con, key: str):
+    return con.execute("SELECT key, summary, status, text, raw FROM jira_stories WHERE key=?", (key,)).fetchone()
+
+
+def _line(con, key: str, rel: str = "") -> str:
+    r = _cached(con, key)
+    head = f"{rel} {key}".strip()
+    return f"- {head} [{r['status']}] {r['summary']}" if r else f"- {head} (not cached)"
+
+
+def dependencies(con, key: str) -> list[str]:
+    """Parent, subtasks, child stories and issue links of one story, one line each."""
+    r = _cached(con, key)
+    if not r:
+        return []
+    try:
+        f = json.loads(r["raw"] or "{}").get("fields", {})
+    except ValueError:
+        f = {}
+    rows, seen = [], set()
+
+    def add(k: str, rel: str) -> None:
+        if k and k not in seen:
+            seen.add(k)
+            rows.append(_line(con, k, rel))
+
+    if f.get("parent"):
+        add(f["parent"]["key"], "parent")
+    for s in f.get("subtasks") or []:
+        add(s["key"], "subtask")
+    for c in con.execute("SELECT key FROM jira_stories WHERE json_extract(raw, '$.fields.parent.key')=? "
+                         "ORDER BY key", (key,)).fetchall():
+        add(c["key"], "child")  # stories under an epic/story (subtasks are already listed)
+    for link in f.get("issuelinks") or []:
+        other = link.get("outwardIssue") or link.get("inwardIssue") or {}
+        add(other.get("key", ""), link["type"]["outward"] if "outwardIssue" in link else link["type"]["inward"])
+    return rows
+
+
+def _noise(file: str) -> bool:
+    """AI tool config, dotfiles (.env, .gitignore) and data files: never what a product question is about."""
+    return (file.startswith(".claude/") or file.rsplit("/", 1)[-1].startswith(".")
+            or file.endswith((".json", ".lock", ".snap")))
+
+
+def ticket_files(con, key: str, per_repo: int = 8) -> list[dict]:
+    """Files changed by commits that mention the ticket, most-changed first, up to per_repo
+    per repo (so frontend and backend both show even when one side changed many more files)."""
+    rows = con.execute(
+        "SELECT f.project, f.file, count(*) AS commits, max(c.date) AS last "
+        "FROM git_commits c JOIN git_commit_files f ON f.project=c.project AND f.hash=c.hash "
+        "WHERE (',' || c.keys || ',') LIKE ? GROUP BY f.project, f.file "
+        "ORDER BY commits DESC, last DESC", (f"%,{key},%",)).fetchall()
+    out, count = [], {}
+    for r in rows:
+        if _noise(r["file"]) or count.get(r["project"], 0) >= per_repo:
+            continue
+        count[r["project"]] = count.get(r["project"], 0) + 1
+        out.append(dict(r))
+    return out
+
+
+def decisions(con, key: str, limit: int = 5) -> list[str]:
+    return [r["content"] for r in con.execute(
+        "SELECT content FROM task_log WHERE task_key=? AND kind='decision' ORDER BY created_at DESC LIMIT ?",
+        (key, limit)).fetchall()]
+
+
+def matching_stories(con, question: str, limit: int = 3) -> list[str]:
+    q = jira.fts_query(question)
+    if not q:
+        return []
+    return [r["key"] for r in con.execute(
+        "SELECT s.key FROM jira_fts JOIN jira_stories s ON s.rowid = jira_fts.rowid "
+        "WHERE jira_fts MATCH ? ORDER BY bm25(jira_fts) LIMIT ?", (q, limit)).fetchall()]
+
+
+def gather(db, question: str, history: list[dict] | None = None, model: str = "local") -> dict:
+    """-> {"context": markdown for the model, "sources": what the window shows under the answer}."""
+    t0 = time.time()
+    budget = BUDGET.get(model, BUDGET["local"])
+    story_chars = 1500 if model == "local" else 5000
+    earlier = " ".join(h.get("q", "") for h in (history or [])[-3:])
+    keys = keys_in(question) or keys_in(earlier)  # follow-ups ("and its subtasks?") reuse the last ticket
+    matched = False
+    with closing(db()) as con:
+        if not keys:
+            keys, matched = matching_stories(con, question), True
+        keys = keys[:4]
+    for k in keys:  # fetch stories that aren't cached yet (only for keys named in the question)
+        if not matched:
+            jira.get_story(db, k)
+
+    parts: list[str] = []
+    sources = {"stories": [], "files": [], "code": []}
+    with closing(db()) as con:
+        for k in keys:
+            r = _cached(con, k)
+            if not r:
+                parts.append(f"## {k}\nNot found in the Jira cache.")
+                continue
+            sources["stories"].append({"key": k, "summary": r["summary"], "status": r["status"]})
+            sec = [f"## Story {k} [{r['status']}] {r['summary']}" + (" (matched by words)" if matched else ""),
+                   (r["text"] or "")[:story_chars]]
+            deps = dependencies(con, k)
+            if deps:
+                sec.append("### Dependencies\n" + "\n".join(deps))
+            ds = decisions(con, k)
+            if ds:
+                sec.append("### Decisions recorded\n" + "\n".join(f"- {d[:400]}" for d in ds))
+            files = ticket_files(con, k)
+            if files:
+                sec.append("### Files changed by this ticket's commits\n" + "\n".join(
+                    f"- {f['project']}/{f['file']} ({f['commits']} commits)" for f in files))
+                for f in files:
+                    item = {"project": f["project"], "file": f["file"]}
+                    if item not in sources["files"]:
+                        sources["files"].append(item)
+            parts.append("\n\n".join(sec))
+
+    # Search code by what the tickets are about, not by their keys: keys mostly match agent
+    # instructions and docs that mention tickets.
+    n = 4 if model == "local" else 8
+    query = " ".join([KEY_RE.sub(" ", question)] + [s["summary"] for s in sources["stories"]]).strip()
+    try:
+        hits, _ = codesearch.search(db, query or question, codesearch.group_of(""), "", n * 3)
+    except Exception:
+        hits = []
+    hits = [h for h in hits if not _noise(h["file"])][:n]
+    code = []
+    for h in hits:
+        code.append(f"### {h['project']}/{h['file']}:{h['start']}-{h['end']}\n```\n{h['text'][:900]}\n```")
+        sources["code"].append({"project": h["project"], "file": h["file"], "start": h["start"], "end": h["end"]})
+    if code:
+        parts.append("## Code that matches the question\n" + "\n\n".join(code))
+
+    context = "\n\n".join(parts)
+    if len(context) > budget:
+        context = context[:budget] + "\n…(material cut to fit)"
+    return {"context": context or "No stories or code matched the question.",
+            "sources": sources, "ms": int((time.time() - t0) * 1000)}
+
+
+def prompt(question: str, context: str, history: list[dict] | None = None) -> str:
+    past = "".join(f"Earlier question: {h.get('q', '')}\nEarlier answer: {h.get('a', '')[:800]}\n\n"
+                   for h in (history or [])[-3:])
+    return f"# Material\n\n{context}\n\n# Conversation so far\n\n{past or '(none)'}\n# Question\n\n{question}"
+
+
+_health = {"at": 0.0, "data": {}}
+
+
+def models(force: bool = False) -> dict:
+    """Which answer models the Mac helper offers right now (cached 10 s)."""
+    if force or time.time() - _health["at"] > 10:
+        try:
+            with urllib.request.urlopen(f"{codesearch.EMBED_URL}/health", timeout=3) as r:
+                data = json.load(r)
+        except Exception:
+            data = {}
+        _health.update(at=time.time(), data=data)
+    d = _health["data"]
+    return {"local": bool(d.get("ok")) and codesearch.MLX_MODE != "off", "claude": bool(d.get("claude"))}

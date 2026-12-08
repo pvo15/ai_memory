@@ -548,41 +548,33 @@ async def _read_body(receive) -> dict:
     return json.loads(raw) if raw else {}
 
 
-async def _stream_explanation(db, body: dict, send, receive=None) -> None:
-    """Analyse the snippet, then stream the local model's explanation (MLX server) to the browser."""
-    import asyncio
-    import urllib.request
-    import snippet
-    loop = asyncio.get_running_loop()
-    a = await loop.run_in_executor(None, snippet.analyse, db, body.get("code", ""), body.get("project", ""))
+async def _start_text_stream(send) -> None:
     await send({"type": "http.response.start", "status": 200,
                 "headers": [(b"content-type", b"text/plain; charset=utf-8"), (b"cache-control", b"no-store"),
                             (b"x-accel-buffering", b"no")]})
-    if not a.get("location"):
-        await send({"type": "http.response.body", "body": b"Couldn't find this code in the indexed repo.", "more_body": False})
-        return
-    if not codesearch.mlx_up():
-        await send({"type": "http.response.body", "more_body": False,
-                    "body": b"The local AI explanation needs the MLX GPU server (Apple Silicon). "
-                            b"Location, git blame and the Jira story above work without it."})
-        return
-    prompt = snippet.to_markdown(a, story_chars=1800)
-    q: asyncio.Queue = asyncio.Queue()
-    import jobs
+
+
+async def _pipe_host_stream(path: str, payload: dict, send, receive, kind: str, label: str) -> None:
+    """Forward a streamed answer from the Mac helper (MLX server: /api/generate or /api/claude) to the
+    browser, after the response was started. Closing the browser request (Stop, closed window)
+    or Stop in the jobs list closes the helper connection, which stops the model."""
+    import asyncio
     import threading
+    import urllib.request
+    import jobs
+    loop = asyncio.get_running_loop()
+    q: asyncio.Queue = asyncio.Queue()
     halt = threading.Event()
 
-    def pump():  # runs in a thread: read the MLX stream, hand pieces to the event loop
+    def pump():  # runs in a thread: read the helper's stream, hand pieces to the event loop
         try:
-            req = urllib.request.Request(
-                f"{codesearch.EMBED_URL}/api/generate", method="POST",
-                data=json.dumps({"system": EXPLAIN_SYSTEM, "prompt": prompt, "max_tokens": 700}).encode(),
-                headers={"Content-Type": "application/json"})
+            req = urllib.request.Request(f"{codesearch.EMBED_URL}{path}", method="POST",
+                                         data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=300) as r:
-                # Closing this connection (Stop) makes the MLX server stop generating.
                 while not halt.is_set() and (chunk := r.read1(256)):
                     loop.call_soon_threadsafe(q.put_nowait, chunk)
-        except urllib.error.HTTPError as e:  # e.g. 503: not enough free memory -- show the server's reason
+        except urllib.error.HTTPError as e:  # e.g. 503: not enough free memory -- show the helper's reason
             try:
                 msg = json.loads(e.read() or b"{}").get("error") or str(e)
             except Exception:
@@ -591,7 +583,7 @@ async def _stream_explanation(db, body: dict, send, receive=None) -> None:
                 loop.call_soon_threadsafe(q.put_nowait, f"\n\n_{msg}_".encode())
         except Exception as e:
             if not halt.is_set():
-                loop.call_soon_threadsafe(q.put_nowait, f"\n\n_Local model unavailable: {e}_".encode())
+                loop.call_soon_threadsafe(q.put_nowait, f"\n\n_Model unavailable: {e}_".encode())
         loop.call_soon_threadsafe(q.put_nowait, None)
 
     async def watch_disconnect():  # browser closed the popup / pressed Stop / left the page
@@ -602,9 +594,8 @@ async def _stream_explanation(db, body: dict, send, receive=None) -> None:
                 return
 
     watcher = asyncio.create_task(watch_disconnect())
-    loc = a["location"]
     try:
-        with jobs.job("explain", f"AI explanation · {loc['file'].rsplit('/', 1)[-1]}:{loc['start']}", "dashboard") as j:
+        with jobs.job(kind, label, "dashboard") as j:
             loop.run_in_executor(None, pump)
             n = 0
             while (chunk := await q.get()) is not None:
@@ -623,6 +614,57 @@ async def _stream_explanation(db, body: dict, send, receive=None) -> None:
     await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
+async def _stream_explanation(db, body: dict, send, receive=None) -> None:
+    """Analyse the snippet, then stream the local model's explanation (MLX server) to the browser."""
+    import asyncio
+    import snippet
+    loop = asyncio.get_running_loop()
+    a = await loop.run_in_executor(None, snippet.analyse, db, body.get("code", ""), body.get("project", ""))
+    await _start_text_stream(send)
+    if not a.get("location"):
+        await send({"type": "http.response.body", "body": b"Couldn't find this code in the indexed repo.", "more_body": False})
+        return
+    if not codesearch.mlx_up():
+        await send({"type": "http.response.body", "more_body": False,
+                    "body": b"The local AI explanation needs the MLX GPU server (Apple Silicon). "
+                            b"Location, git blame and the Jira story above work without it."})
+        return
+    loc = a["location"]
+    await _pipe_host_stream("/api/generate", {"system": EXPLAIN_SYSTEM, "prompt": snippet.to_markdown(a, story_chars=1800),
+                                              "max_tokens": 700},
+                            send, receive, "explain", f"AI explanation · {loc['file'].rsplit('/', 1)[-1]}:{loc['start']}")
+
+
+async def _stream_chat(db, body: dict, send, receive=None) -> None:
+    """Product chat: first line `@@sources {json}`, then the answer streamed as plain text."""
+    import asyncio
+    import chat
+    question = (body.get("question") or "").strip()[:2000]
+    history = [h for h in (body.get("history") or []) if isinstance(h, dict)][-3:]
+    model = "claude" if body.get("model") == "claude" else "local"
+    loop = asyncio.get_running_loop()
+    if not question:
+        await _start_text_stream(send)
+        await send({"type": "http.response.body", "body": b"Ask a question first.", "more_body": False})
+        return
+    g = await loop.run_in_executor(None, chat.gather, db, question, history, model)
+    await _start_text_stream(send)
+    head = json.dumps({"model": model, "ms": g["ms"], **g["sources"]})
+    await send({"type": "http.response.body", "body": f"@@sources {head}\n".encode(), "more_body": True})
+    available = await loop.run_in_executor(None, chat.models)
+    if not available[model]:
+        why = ("The local model needs the MLX helper on your Mac (scripts/install-mlx.sh)." if model == "local" else
+               "Claude is not available: the MLX helper on your Mac must be updated (scripts/install-mlx.sh) "
+               "and the claude CLI installed and signed in (claude auth login).")
+        await send({"type": "http.response.body", "body": why.encode(), "more_body": False})
+        return
+    payload = {"system": chat.SYSTEM, "prompt": chat.prompt(question, g["context"], history)}
+    if model == "local":
+        payload["max_tokens"] = 900
+    await _pipe_host_stream("/api/generate" if model == "local" else "/api/claude", payload, send, receive,
+                            "chat", f"Chat ({model}) · {question[:60]}")
+
+
 async def handle_api(db, scope, send, receive=None):
     """Called by BearerAuth for /api/* AFTER the token was checked."""
     import asyncio
@@ -632,6 +674,15 @@ async def handle_api(db, scope, send, receive=None):
         body = await _read_body(receive)
         a = await asyncio.get_running_loop().run_in_executor(None, snippet.analyse, db, body.get("code", ""), body.get("project", ""))
         return await _send_json(send, a)
+    if method == "POST" and path == "/api/chat":
+        try:
+            return await _stream_chat(db, await _read_body(receive), send, receive)
+        except Exception as e:
+            print(f"dashboard chat error: {e}", flush=True)
+            return
+    if method == "GET" and path == "/api/chat/models":
+        import chat
+        return await _send_json(send, await asyncio.get_running_loop().run_in_executor(None, chat.models, True))
     if method == "POST" and path == "/api/explain/ai":
         try:
             return await _stream_explanation(db, await _read_body(receive), send, receive)

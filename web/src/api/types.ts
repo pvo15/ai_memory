@@ -301,3 +301,14 @@ export interface Cleanup {
     stale_task_days: number;
     total_memories: number;
 }
+
+export type ChatModel = 'local' | 'claude';
+
+/** What the chat answer was built from (first line of the /api/chat stream). */
+export interface ChatSources {
+    model: ChatModel;
+    ms: number;
+    stories: { key: string; summary: string; status: string }[];
+    files: { project: string; file: string }[];
+    code: { project: string; file: string; start: number; end: number }[];
+}

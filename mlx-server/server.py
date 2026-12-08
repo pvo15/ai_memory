@@ -6,7 +6,17 @@ which one it talks to:
     POST /api/embed   {"input": ["text", ...]}  ->  {"embeddings": [[...], ...]}
     POST /api/generate {"prompt": "...", "system": "...", "max_tokens": 700}
                       -> plain text, STREAMED piece by piece (local chat model)
-    GET  /health      -> {"ok": true, "model": "...", "llm_loaded": bool, "mem": {...}}
+    POST /api/claude  {"prompt": "...", "system": "..."}
+                      -> plain text, STREAMED: the same answer written by Claude through the
+                         Claude Code CLI (`claude -p`) with your own Claude login (no API key)
+    GET  /health      -> {"ok": true, "model": "...", "llm_loaded": bool, "claude": bool, "mem": {...}}
+
+The Claude bridge runs `claude -p` locked down: no tools, no MCP servers, no hooks or user
+settings (only "project" settings, read from an empty temp folder), no saved session, and our
+own system prompt. So it can only read the text it is given and write an answer. It needs the
+CLI signed in once (`claude auth login`, or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`).
+CLAUDE_CHAT=off turns it off; CLAUDE_BIN sets the CLI path; CLAUDE_CHAT_MODEL picks the model
+(default sonnet; e.g. opus for deeper answers).
 
 The chat model (default Qwen2.5-Coder-7B-Instruct, 4-bit, ~4 GB RAM) is loaded only on
 the first /api/generate call and freed again after LLM_IDLE_SECONDS without use, so it
@@ -32,7 +42,9 @@ import gc
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -55,6 +67,26 @@ model, tokenizer = load(MODEL_ID)
 EOS_ID = tokenizer.convert_tokens_to_ids("<|endoftext|>")
 PAD_ID = EOS_ID
 gpu_lock = Lock()  # one GPU job at a time
+
+# ---------------------------------------------------------------- Claude bridge (claude -p)
+CLAUDE_CHAT = os.environ.get("CLAUDE_CHAT", "on").lower() != "off"
+CLAUDE_BIN = (os.environ.get("CLAUDE_BIN") or shutil.which("claude")
+              or os.path.expanduser("~/.local/bin/claude"))
+# Sonnet by default: the CLI's own default can be a model that needs usage credits on some plans.
+CLAUDE_MODEL = os.environ.get("CLAUDE_CHAT_MODEL", "sonnet")
+CLAUDE_TIMEOUT_S = int(os.environ.get("CLAUDE_CHAT_TIMEOUT", "300"))
+
+
+def claude_available() -> bool:
+    return CLAUDE_CHAT and os.path.isfile(CLAUDE_BIN) and os.access(CLAUDE_BIN, os.X_OK)
+
+
+def claude_command(system: str) -> list[str]:
+    cmd = [CLAUDE_BIN, "-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "project",
+           "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system,
+           "--output-format", "stream-json", "--include-partial-messages", "--verbose"]
+    return cmd + (["--model", CLAUDE_MODEL] if CLAUDE_MODEL else [])
+
 
 # ---------------------------------------------------------------- local chat model (lazy)
 LLM_ID = os.environ.get("MCS_LLM_MODEL", "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit")
@@ -158,6 +190,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/health":
             self._send(200, {"ok": True, "model": MODEL_ID, "llm": LLM_ID, "llm_loaded": _llm["model"] is not None,
+                             "claude": claude_available(),
                              "mem": {"active_mb": round(mx.get_active_memory() / 2**20),
                                      "cache_mb": round(mx.get_cache_memory() / 2**20),
                                      "cache_limit_mb": CACHE_LIMIT_MB, "mac": mac_memory()}})
@@ -205,7 +238,69 @@ class Handler(BaseHTTPRequestHandler):
             mx.clear_cache()  # give the answer's working memory back right away
         print(f"generated {n} tokens in {time.time() - t0:.1f}s ({why})", flush=True)
 
+    def claude(self) -> None:
+        """Stream Claude's answer (text deltas from `claude -p --output-format stream-json`)."""
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        if not claude_available():
+            self._send(503, {"error": "Claude is not available here: the claude CLI was not found "
+                                      "or CLAUDE_CHAT=off."})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        t0, sent, why = time.time(), 0, "done"
+        with tempfile.TemporaryDirectory(prefix="aimem-claude-") as cwd:
+            proc = subprocess.Popen(claude_command(body.get("system", "")), cwd=cwd, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            killer = threading.Timer(CLAUDE_TIMEOUT_S, proc.kill)
+            killer.start()
+            try:
+                proc.stdin.write(body.get("prompt", "").encode())
+                proc.stdin.close()
+                for line in proc.stdout:
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    text = ""
+                    if ev.get("type") == "stream_event":
+                        e = ev.get("event") or {}
+                        if e.get("type") == "content_block_delta" and (e.get("delta") or {}).get("type") == "text_delta":
+                            text = e["delta"]["text"]
+                    elif ev.get("type") == "result" and ev.get("is_error") and not sent:
+                        # e.g. "Failed to authenticate ... run `claude auth login`"
+                        text = f"_Claude: {ev.get('result') or ev.get('subtype') or 'error'}_"
+                    if text:
+                        try:
+                            self.wfile.write(text.encode())
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError):
+                            why = "client closed"  # Stop pressed / window closed: stop Claude too
+                            break
+                        sent += len(text)
+            finally:
+                killer.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+        if not sent and why == "done":
+            try:
+                self.wfile.write(b"_Claude gave no answer (timed out or the CLI failed)._")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        print(f"claude answered {sent} chars in {time.time() - t0:.1f}s ({why})", flush=True)
+
     def do_POST(self) -> None:
+        if self.path == "/api/claude":
+            try:
+                self.claude()
+            except Exception as err:
+                try:
+                    self._send(500, {"error": str(err)})
+                except Exception:
+                    pass
+            return
         if self.path == "/api/generate":
             try:
                 self.generate()

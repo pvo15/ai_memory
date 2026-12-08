@@ -5,6 +5,7 @@ import type {
     ActionName,
     AvailableRepo,
     BackupFile,
+    ChatModel,
     Cleanup,
     CodeSearch,
     Explanation,
@@ -220,3 +221,12 @@ export function useConnectRepo() {
         },
     });
 }
+
+/** Which chat answer models the Mac helper offers right now. */
+export const useChatModels = (enabled: boolean) =>
+    useQuery({
+        queryKey: ['chat-models'],
+        queryFn: () => apiFetch<Record<ChatModel, boolean>>('/api/chat/models'),
+        enabled,
+        staleTime: 15_000,
+    });

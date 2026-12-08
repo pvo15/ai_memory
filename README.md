@@ -17,6 +17,7 @@ Your data is one SQLite file and never leaves your Mac.
 | 📐 **Project rules** | `CLAUDE.md`, `AGENTS.md`, `.junie/guidelines.md`, `docs/`, agent files, searchable by topic |
 | 🔎 **Code search** | By meaning (GPU embeddings) and by name, plus fuzzy file search (`ptp` → `PaymentTemplatesPanel`) |
 | 🕰 **"Why" layer** | Paste code → the commits that wrote those exact lines → their Jira story |
+| 💬 **Product chat** | **Ask** window on every dashboard tab: "what does PROJ-142 depend on?", "which frontend and backend code does it touch?". Answers from Jira (story, parent, subtasks, links), decisions and the code each ticket changed in all linked repos. Local model by default, or Claude through your own Claude Code login (no API key) |
 | 🔌 **Connect repos** | Pick a repo from your projects folder on the dashboard (or ask the AI) — indexed at once, no `.env` edit, no restart |
 | 🧹 **Clean-up** | Dashboard tab listing stale tasks, near-duplicate memories and memories `recall` never returns, with Done / Pause / Delete |
 | 📊 **Dashboard** | http://localhost:8765/ui: health, running jobs, connected repos, Jira, code + local AI explain, memories, clean-up, backups, logs, cheat sheet |
@@ -296,12 +297,13 @@ Good to know: a deleted memory stays in the repo's **git history**. Settings you
 | `memory_server.py` | Server entry: MCP tools, auth (token + dashboard cookie), `/context`, schedulers |
 | `tasks.py` · `jira.py` · `rules.py` | Task journal · Jira fetch/cache/sync · project rules |
 | `codesearch.py` · `githistory.py` · `snippet.py` | Code index + search · git history · pasted-code explain |
+| `chat.py` | Product chat: gathers Jira dependencies, decisions, ticket files (web + API) and matching code for a question |
 | `dashboard.py` · `jobs.py` · `backup.py` | Dashboard API + logs + health · stoppable jobs · backups |
 | `sync.py` | Team memory sync through a shared git repo |
 | `projects.py` · `cleanup.py` | Repos connected at run time (`connect_project`, dashboard) · Clean-up tab report + recall counts |
 | `session_hooks.py` | What the session hook gets besides the briefing: memories block, Claude memory-file import, session-end note, pre-compaction checkpoint |
 | `web/` | Dashboard UI (React 19, TypeScript, Vite, TanStack Query), built inside Docker |
-| `mlx-server/` · `scripts/install-mlx.sh` | GPU server (embeddings + local Qwen2.5-Coder) and its installer |
+| `mlx-server/` · `scripts/install-mlx.sh` | Mac helper: GPU embeddings, local Qwen2.5-Coder, and the Claude bridge for the chat (`claude -p`, no tools); its installer |
 | `hooks/session-start.sh` | Session hook. Start: injects the `<task-journal>` briefing, the project's newest memories and, in repos not connected yet, a "how to connect it" note (Claude / GLM). Start + end: copies Claude Code's own memory files into ai-memory (private). `--end` (SessionEnd): adds a "Session ended: …" note to the branch's task journal. `--compact` (PreCompact): adds a "Before compaction: …" checkpoint (last recap, last requests, files changed), which the briefing after compaction shows |
 | `setup.sh` · `Dockerfile` · `docker-compose.yml` | One-command setup and the container |
 

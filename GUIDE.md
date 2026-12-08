@@ -153,6 +153,27 @@ Same server, same port, **logged in automatically** (nothing to paste).
 | **Logs** | Live server log (AI tool calls, jobs, errors) + MLX GPU log, filterable |
 | **Cheat sheet** | What to say to Claude/GLM at each step — start, while working, switch, end of day, finish, plus Jira, code and memory phrases — each with a **Copy** button |
 
+**Ask (chat window, bottom-right on every tab)** — questions a product owner asks: what a ticket
+depends on, its status, which frontend and backend code it touches, how a feature works.
+
+```
+question ─► chat.py gathers:  Jira story + parent / subtasks / child stories / links (cached stories)
+                              decisions from the task journal
+                              files changed by the ticket's commits, per repo (web + API)
+                              code that matches the question (all linked repos)
+         ─► answer:  Local  = Qwen on the Mac helper (free, nothing leaves the Mac, ~30 s)
+                     Claude = the Mac helper runs `claude -p` with your Claude Code login
+```
+
+| | |
+|---|---|
+| Follow-ups | "and its subtasks?" reuses the ticket from the last questions |
+| Under each answer | the tickets used (with status) and the files the answer was built from |
+| Claude needs | the helper updated (`scripts/install-mlx.sh`) and the CLI signed in once: `claude auth login` (or `claude setup-token` + `CLAUDE_CODE_OAUTH_TOKEN` in the LaunchAgent) |
+| Claude is locked down | no tools, no MCP servers, no hooks or user settings, no saved session: it only reads the material and writes text |
+| Turn Claude off | `CLAUDE_CHAT=off` in the LaunchAgent's `EnvironmentVariables`; `CLAUDE_CHAT_MODEL` picks the model (default `sonnet`; `opus` for deeper answers), `CLAUDE_BIN` the CLI path |
+| Coming later | PRDs (the Confluence pages stories link to) as one more source |
+
 Header: **server · MLX · Jira** health with ✓ / ! / ✕, plus an overall **all healthy / N issues** pill (hover for details, shows running jobs), live refresh, light/dark.
 
 The GPU is shared fairly: a newer *Explain* replaces an older unfinished one, generation hands the GPU back after every word (code search never waits behind it), and closing the Explain window stops generation.
@@ -336,10 +357,11 @@ ai-memory/
 ├── codesearch.py           code search: smart chunks, MLX vectors, hybrid ranking
 ├── githistory.py           file ⇄ commit ⇄ ticket, explain_code, file_history
 ├── snippet.py              pasted code → locate + line blame + stories (explain_snippet)
+├── chat.py                 product chat: Jira dependencies + decisions + ticket files + code
 ├── backup.py               weekday backups
 ├── dashboard.py            dashboard API, serves the web app, log capture
 ├── web/                    dashboard: React 19 + TypeScript + Vite + TanStack Query
-├── mlx-server/             GPU server source (embeddings + local explain model)
+├── mlx-server/             Mac helper source: embeddings, local model, Claude bridge (chat)
 ├── scripts/install-mlx.sh  installs MLX server as a macOS service
 ├── hooks/                  session-start.sh (+ zcode-config.example.json)
 ├── MEMORY_INSTRUCTIONS.md  how AIs should use ai-memory (copied into CLAUDE.md etc.)

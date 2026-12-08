@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type ComponentType } from 'react';
 
+import { ChatWidget } from './components/Chat';
 /** True when the server has a newer build than the one this page is running. */
 function useNewVersion(): boolean {
     const [newer, setNewer] = useState(false);
@@ -174,6 +175,7 @@ export function App({ onToken }: { onToken: () => void }) {
                 {tab === 'logs' && <LogsPage poll={poll} />}
                 {tab === 'cheatsheet' && <CheatsheetPage />}
             </main>
+            <ChatWidget />
         </>
     );
 }
