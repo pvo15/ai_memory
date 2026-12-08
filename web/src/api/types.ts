@@ -59,7 +59,12 @@ export interface Overview {
     mlx: { up: boolean; state: 'up' | 'down' | 'off'; mode: 'auto' | 'off'; url: string };
     jira: { configured: boolean; last_sync: number | null; last_result: string; next_sync: number | null };
     backup: { next: number; tz: string; count: number };
-    code: { projects: string[]; status: Record<string, CodeIndexStatus> };
+    code: {
+        projects: string[];
+        /** repos that code search covers together (default repo + linked ones) */
+        group: string[];
+        status: Record<string, CodeIndexStatus>;
+    };
     repos: ConnectedRepo[];
     charts: {
         jira_status: Bar[];
@@ -119,6 +124,8 @@ export interface SyncStatus {
 
 export interface CodeResult {
     id: number;
+    /** repo the result is from (web + API are searched together) */
+    project: string;
     file: string;
     start: number;
     end: number;
@@ -131,6 +138,8 @@ export interface CodeResult {
 export interface CodeSearch {
     results: CodeResult[];
     note: string;
+    /** repos searched: the project and the ones linked to it */
+    repos: string[];
     ms: number;
 }
 
@@ -187,6 +196,7 @@ export interface Explanation {
 }
 
 export interface FileHit {
+    project: string;
     file: string;
     score: number;
     chunks: number;
@@ -195,6 +205,7 @@ export interface FileHit {
 }
 
 export interface FileView {
+    project?: string;
     file: string;
     text: string;
     lines: number;

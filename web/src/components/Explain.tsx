@@ -96,6 +96,7 @@ function Facts({ a }: { a: Explanation }) {
             <Card title="Where it lives" icon={<FileSearch size={14} />}>
                 <div className="row">
                     <span className="result-file">
+                        {a.project && <span className="muted">{a.project}/</span>}
                         {loc.file}
                         <span className="muted">:{loc.start}-{loc.end}</span>
                     </span>

@@ -27,7 +27,10 @@ function selectedLines(pre: HTMLElement, range: Range): string {
 
 interface Pop { x: number; y: number; code: string; lines: number }
 
-function Result({ r, onExplain }: { r: CodeResult; onExplain: (code: string) => void }) {
+/** The server reads a path filter that starts with a repo name as "this repo only". */
+const repoPath = (repo: string, path: string) => (repo ? [repo, path.trim().replace(/^\/+/, '')].filter(Boolean).join('/') : path);
+
+function Result({ r, showRepo, onExplain }: { r: CodeResult; showRepo: boolean; onExplain: (code: string) => void }) {
     const [open, setOpen] = useState(false);
     const lines = dedent(r.text).split('\n');
     const shown = open ? lines : lines.slice(0, PREVIEW_LINES);
@@ -35,6 +38,7 @@ function Result({ r, onExplain }: { r: CodeResult; onExplain: (code: string) => 
     return (
         <div className="result">
             <div className="row">
+                {showRepo && <Tag>{r.project}</Tag>}
                 <span className="result-file">
                     {r.file}
                     <span className="muted">:{r.start}-{r.end}</span>
@@ -57,7 +61,10 @@ function Result({ r, onExplain }: { r: CodeResult; onExplain: (code: string) => 
 }
 
 export function CodePage() {
-    const meaning = useOverview(false).data?.mlx.state === 'up'; // without MLX: names/keywords only
+    const overview = useOverview(false).data;
+    const meaning = overview?.mlx.state === 'up'; // without MLX: names/keywords only
+    const repos = overview?.code.group ?? [];
+    const [repo, setRepo] = useState(''); // '' = all linked repos
     const [text, setText] = useState('');
     const [path, setPath] = useState('');
     const [submitted, setSubmitted] = useState({ q: '', path: '' });
@@ -132,7 +139,7 @@ export function CodePage() {
             )}
             {mode === 'code' && <>
             <Card>
-                <form className="row" onSubmit={(e) => { e.preventDefault(); setSubmitted({ q: text, path }); }}>
+                <form className="row" onSubmit={(e) => { e.preventDefault(); setSubmitted({ q: text, path: repoPath(repo, path) }); }}>
                     <Search size={16} className="muted" aria-hidden />
                     <input
                         className="input input-grow"
@@ -142,6 +149,21 @@ export function CodePage() {
                         onChange={(e) => setText(e.target.value)}
                         aria-label="Code search"
                     />
+                    {repos.length > 1 && (
+                        <select
+                            className="input"
+                            value={repo}
+                            onChange={(e) => {
+                                setRepo(e.target.value);
+                                if (submitted.q) setSubmitted({ q: submitted.q, path: repoPath(e.target.value, path) });
+                            }}
+                            aria-label="Repository"
+                            data-testid="code-search-repo"
+                        >
+                            <option value="">All repos</option>
+                            {repos.map((r) => <option key={r} value={r}>{r}</option>)}
+                        </select>
+                    )}
                     <input
                         className="input"
                         style={{ width: 200 }}
@@ -159,13 +181,13 @@ export function CodePage() {
                     Tip: <b>select lines</b> in any result to see which story and commits wrote them, and why.
                 </p>
             </Card>
-            <Card title={data ? `${data.results.length} results · ${data.ms} ms` : 'Results'}>
+            <Card title={data ? `${data.results.length} results in ${data.repos.join(' + ')} · ${data.ms} ms` : 'Results'}>
                 <div>
                     {!submitted.q && <Empty>Search, then select lines in a result to explain them.</Empty>}
                     {submitted.q && isFetching && <Empty>Searching…</Empty>}
                     {error && <Empty>{String(error)}</Empty>}
                     {data?.note && <p className="muted">{data.note.replace(/_/g, '')}</p>}
-                    {data && !isFetching && data.results.map((r) => <Result key={r.id} r={r} onExplain={openExplain} />)}
+                    {data && !isFetching && data.results.map((r) => <Result key={r.id} r={r} showRepo={data.repos.length > 1} onExplain={openExplain} />)}
                     {data && !isFetching && !data.results.length && <Empty>No matches</Empty>}
                 </div>
             </Card>

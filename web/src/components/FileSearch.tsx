@@ -28,15 +28,15 @@ function Highlighted({ path, spans }: { path: string; spans: [number, number][] 
 
 const cleanWhy = (w: string) => w.replace(/ — `explain_code` for details/, '').replace(/^_|_$/g, '');
 
-function FileViewer({ path, onExplain }: { path: string; onExplain: (code: string) => void }) {
-    const { data, isFetching } = useFile(path);
+function FileViewer({ project, path, onExplain }: { project: string; path: string; onExplain: (code: string) => void }) {
+    const { data, isFetching } = useFile(project, path);
     if (isFetching && !data) return <Card><Empty>Loading…</Empty></Card>;
     if (!data) return null;
     if (data.error) return <Card><Empty>{data.error}</Empty></Card>;
     const lines = data.text.split('\n');
     return (
         <Card
-            title={<span className="mono path-title">{data.file}</span>}
+            title={<span className="mono path-title">{data.project ? `${data.project}/` : ''}{data.file}</span>}
             icon={<FileCode2 size={14} />}
             actions={
                 <button className="btn small" onClick={() => onExplain(data.text)} title="Which stories shaped this file?">
@@ -71,7 +71,7 @@ function FileViewer({ path, onExplain }: { path: string; onExplain: (code: strin
 
 export function FileSearch({ onExplain, onSearchCode }: { onExplain: (code: string) => void; onSearchCode: (q: string) => void }) {
     const [text, setText] = useState('');
-    const [open, setOpen] = useState<string | null>(null);
+    const [open, setOpen] = useState<{ project: string; file: string } | null>(null);
     const q = useDebounced(text, 200);
     const { data, isFetching } = useFindFiles(q);
 
@@ -87,7 +87,7 @@ export function FileSearch({ onExplain, onSearchCode }: { onExplain: (code: stri
                         placeholder='File name or path — "PaymentTemplatesPanel", "drafts hook", "ptp"'
                         value={text}
                         onChange={(e) => setText(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter' && data?.results[0]) setOpen(data.results[0].file); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && data?.results[0]) setOpen({ project: data.results[0].project, file: data.results[0].file }); }}
                         aria-label="File path search"
                     />
                 </div>
@@ -97,7 +97,7 @@ export function FileSearch({ onExplain, onSearchCode }: { onExplain: (code: stri
                 </p>
             </Card>
             <div className="split">
-                <Card title={data ? `${data.results.length} of ${data.total} files · ${data.ms} ms${isFetching ? ' …' : ''}` : 'Files'}>
+                <Card title={data ? `${data.results.length} of ${data.total} files in ${data.repos.join(' + ')} · ${data.ms} ms${isFetching ? ' …' : ''}` : 'Files'}>
                     {!q.trim() && <Empty>Type part of a file name or path.</Empty>}
                     {q.trim() && data && !data.results.length && (
                         <Empty>
@@ -111,8 +111,13 @@ export function FileSearch({ onExplain, onSearchCode }: { onExplain: (code: stri
                         <table>
                             <tbody>
                                 {data.results.map((r: FileHit) => (
-                                    <tr key={r.file} className={`clickable ${r.file === open ? 'selected' : ''}`} onClick={() => setOpen(r.file)}>
+                                    <tr
+                                        key={`${r.project}/${r.file}`}
+                                        className={`clickable ${open?.project === r.project && open.file === r.file ? 'selected' : ''}`}
+                                        onClick={() => setOpen({ project: r.project, file: r.file })}
+                                    >
                                         <td>
+                                            {data.repos.length > 1 && <Tag>{r.project}</Tag>}
                                             <Highlighted path={r.file} spans={r.spans} />
                                             {r.why && <div className="why">{cleanWhy(r.why)}</div>}
                                         </td>
@@ -124,7 +129,7 @@ export function FileSearch({ onExplain, onSearchCode }: { onExplain: (code: stri
                     )}
                 </Card>
                 <div className="sticky">
-                    {open ? <FileViewer path={open} onExplain={onExplain} /> : <Card><Empty>Click a file to open it.</Empty></Card>}
+                    {open ? <FileViewer project={open.project} path={open.file} onExplain={onExplain} /> : <Card><Empty>Click a file to open it.</Empty></Card>}
                 </div>
             </div>
         </>

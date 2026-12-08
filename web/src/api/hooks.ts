@@ -64,16 +64,16 @@ export const useCodeSearch = (q: string, path: string) =>
 export const useFindFiles = (q: string) =>
     useQuery({
         queryKey: ['files', q],
-        queryFn: () => apiFetch<{ results: FileHit[]; total: number; ms: number }>(`/api/code/files?${qs({ q })}`),
+        queryFn: () => apiFetch<{ results: FileHit[]; total: number; repos: string[]; ms: number }>(`/api/code/files?${qs({ q })}`),
         enabled: q.trim().length > 0,
         placeholderData: keepPreviousData,
         staleTime: 30_000,
     });
 
-export const useFile = (path: string | null) =>
+export const useFile = (project: string, path: string | null) =>
     useQuery({
-        queryKey: ['file', path],
-        queryFn: () => apiFetch<FileView>(`/api/code/file?${qs({ path: path ?? '' })}`),
+        queryKey: ['file', project, path],
+        queryFn: () => apiFetch<FileView>(`/api/code/file?${qs({ project, path: path ?? '' })}`),
         enabled: !!path,
     });
 

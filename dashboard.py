@@ -177,7 +177,7 @@ def overview(db) -> dict:
         "backup": {"next": nxt.timestamp(), "tz": backup.BACKUP_TZ.key,
                    "count": len([f for f in os.listdir(backup.BACKUP_DIR) if f.endswith(".db")])
                    if os.path.isdir(backup.BACKUP_DIR) else 0},
-        "code": {"projects": codesearch.CODE_PROJECTS, "status": {
+        "code": {"projects": codesearch.CODE_PROJECTS, "group": codesearch.group_of(""), "status": {
             p: {k: v for k, v in codesearch._status.get(p, {}).items() if k in
                 ("state", "done", "total", "finished", "changed", "error")} for p in codesearch.CODE_PROJECTS}},
         "repos": connected_repos(db),
@@ -240,32 +240,40 @@ def set_private(db, mid: int, private: bool) -> tuple[bool, str]:
 
 
 def code_search(db, q: str, path: str, project: str) -> dict:
-    p = codesearch.default_project(project)
+    """Linked repos (web + API) are searched together, like the MCP code_search;
+    a path filter that starts with a repo name searches only that repo."""
+    ps, pf = codesearch.narrow(codesearch.group_of(project), path)
     t0 = time.time()
-    res, note = codesearch.search(db, q, p, path, 8)
+    res, note = codesearch.search(db, q, ps, pf, 8)
     with closing(db()) as con:
         for r in res:
-            r["why"] = githistory.related_note(con, p, r["file"]) or ""
-    return {"results": res, "note": note, "ms": int((time.time() - t0) * 1000)}
+            r["project"] = r.get("project") or ps[0]
+            r["why"] = githistory.related_note(con, r["project"], r["file"]) or ""
+    return {"results": res, "note": note, "repos": ps, "ms": int((time.time() - t0) * 1000)}
 
 
 def list_files_api(db, q: str, project: str) -> dict:
-    p = codesearch.default_project(project)
+    """"Go to file" over the project and the repos linked to it, best matches first."""
+    ps = codesearch.group_of(project)
     t0 = time.time()
-    rows = codesearch.search_files(db, p, q, 40)
+    rows = sorted(({**r, "project": p} for p in ps for r in codesearch.search_files(db, p, q, 40)),
+                  key=lambda r: -r["score"])[:40]
     with closing(db()) as con:
-        total = con.execute("SELECT count(*) FROM code_files WHERE project=?", (p,)).fetchone()[0]
+        total = sum(con.execute("SELECT count(*) FROM code_files WHERE project=?", (p,)).fetchone()[0] for p in ps)
         for r in rows:
-            r["why"] = githistory.related_note(con, p, r["file"]) or ""
-    return {"results": rows, "total": total, "ms": int((time.time() - t0) * 1000)}
+            r["why"] = githistory.related_note(con, r["project"], r["file"]) or ""
+    return {"results": rows, "total": total, "repos": ps, "ms": int((time.time() - t0) * 1000)}
 
 
 def file_api(db, path: str, project: str) -> dict:
-    p = codesearch.default_project(project)
+    """project = the repo the file came from (a search result's `project`); read_file
+    serves indexed files only."""
+    p = project if project in codesearch.CODE_PROJECTS else codesearch.default_project("")
     f = codesearch.read_file(p, path, db)
     if "error" in f:
         return f
     with closing(db()) as con:
+        f["project"] = p
         f["why"] = githistory.related_note(con, p, path) or ""
         f["commits"] = [{"hash": c["hash"], "date": c["date"], "author": c["author"], "subject": c["subject"]}
                         for c in githistory.file_commits(con, p, path, 8)]
