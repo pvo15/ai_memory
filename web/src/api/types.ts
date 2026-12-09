@@ -302,6 +302,17 @@ export interface Cleanup {
     total_memories: number;
 }
 
+/** How this browser is logged in: saved token, the automatic localhost cookie, or single sign-on. */
+export interface AuthMe {
+    via: 'token' | 'local' | 'sso';
+    label: string; // the SSO provider's name, e.g. "WSO2"
+    user?: string;
+    name?: string;
+    email?: string;
+    groups?: string[];
+    expires_at?: number;
+}
+
 export type ChatModel = 'local' | 'claude';
 
 /** What the chat answer was built from (first line of the /api/chat stream). */
@@ -313,6 +324,8 @@ export interface ChatSources {
     code: { project: string; file: string; start: number; end: number }[];
     /** Confluence pages (PRDs, user stories) the answer used */
     docs: { title: string; url: string }[];
+    /** Notes (Notes tab) the answer used */
+    notes?: { id: number; title: string }[];
 }
 
 /** A Confluence folder / page / space added on the dashboard; every page under it is synced. */
@@ -336,4 +349,64 @@ export interface ConfluenceSources {
     sites: string[];
     login: boolean;
     cached_pages: number;
+}
+
+// ---------------------------------------------------------------- notes + graph
+export interface NoteHit {
+    id: number;
+    title: string;
+    project: string;
+    tags: string;
+    private: boolean;
+    source: string;
+    updated_at: number;
+    snippet: string;
+    links: number;
+}
+
+export interface NoteLink {
+    kind: 'ticket' | 'file' | 'memory' | 'note';
+    target: string;
+    exists: boolean;
+    id?: number | null;
+    summary?: string;
+    status?: string;
+}
+
+export interface NoteDetail {
+    id: number;
+    title: string;
+    body: string;
+    project: string;
+    tags: string;
+    private: boolean;
+    source: string;
+    created_at: number;
+    updated_at: number;
+    links: NoteLink[];
+    backlinks: { id: number; title: string; updated_at: number }[];
+}
+
+export type GraphKind = 'note' | 'ticket' | 'file' | 'memory' | 'page';
+
+export interface GraphNode {
+    id: string;
+    kind: GraphKind;
+    label: string;
+    summary: string;
+    exists: boolean;
+    status?: string;
+    url?: string;
+    project?: string;
+    center?: boolean;
+}
+
+export interface GraphData {
+    nodes: GraphNode[];
+    edges: { source: string; target: string; rel: string }[];
+    cut: boolean;
+    limit: number;
+    center: string;
+    depth: number;
+    kinds: GraphKind[];
 }

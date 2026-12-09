@@ -107,3 +107,34 @@ export async function checkToken(token: string): Promise<'ok' | 'wrong' | 'offli
         return 'offline';
     }
 }
+
+// ---------------------------------------------------------------- single sign-on (optional)
+/** What the login dialog may offer: SSO (WSO2 …) and whether this page is on localhost. */
+export interface AuthInfo {
+    sso: boolean;
+    label: string;
+    local: boolean;
+    auto_login: boolean;
+}
+
+export async function authInfo(): Promise<AuthInfo> {
+    try {
+        const res = await fetch('/auth/info', { cache: 'no-store' });
+        if (res.ok) return (await res.json()) as AuthInfo;
+    } catch {
+        /* server down: the dialog says so */
+    }
+    return { sso: false, label: '', local: true, auto_login: true };
+}
+
+/** Start single sign-on: the server sends the browser to the identity provider and back. */
+export function ssoSignIn() {
+    tokenStore.set(''); // a saved token would hide the SSO session
+    location.assign('/auth/login');
+}
+
+/** End the SSO session here, then at the identity provider when it offers a sign-out page. */
+export async function ssoSignOut() {
+    const r = await apiFetch<{ ok: boolean; logout_url: string }>('/api/auth/logout', { method: 'POST' });
+    location.assign(r.logout_url || '/ui');
+}

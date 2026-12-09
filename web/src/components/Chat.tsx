@@ -2,7 +2,7 @@
 // status, and which frontend / backend code a ticket touches. The server gathers Jira stories
 // with their links, recorded decisions, the files each ticket changed (web + API) and matching
 // code, then the local model or Claude (through the Claude Code CLI on this Mac) answers.
-import { FileCode2, FileText, MessageCircle, Send, Square, Ticket, Trash2, X } from 'lucide-react';
+import { FileCode2, FileText, MessageCircle, NotebookPen, Send, Square, Ticket, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { apiStream } from '../api/client';
@@ -39,7 +39,8 @@ function Sources({ s }: { s: ChatSources }) {
     const files = [...s.files.map((f) => `${f.project}/${f.file}`), ...s.code.map((c) => `${c.project}/${c.file}:${c.start}`)];
     const unique = [...new Set(files)];
     const docs = s.docs ?? []; // answers saved before PRDs were a source have none
-    if (!s.stories.length && !unique.length && !docs.length) return null;
+    const notes = s.notes ?? [];
+    if (!s.stories.length && !unique.length && !docs.length && !notes.length) return null;
     return (
         <div className="chat-sources">
             {s.stories.map((st) => (
@@ -50,6 +51,11 @@ function Sources({ s }: { s: ChatSources }) {
             {docs.map((d) => (
                 <a key={d.url} className="tag" href={d.url} target="_blank" rel="noopener noreferrer" title="Open in Confluence">
                     <FileText size={11} /> {d.title}
+                </a>
+            ))}
+            {notes.map((n) => (
+                <a key={n.id} className="tag wikilink wl-note" href={`#notes?id=${n.id}`} title="Open the note">
+                    <NotebookPen size={11} /> {n.title}
                 </a>
             ))}
             {!!unique.length && (

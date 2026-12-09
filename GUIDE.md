@@ -111,6 +111,8 @@ must be re-trained after every change; this always reads the real, current sourc
 | 🧠 Memory | `remember` / `recall` | Save / search facts, preferences, decisions |
 | | `recent` / `update_memory` / `forget` | List / fix / delete |
 | | `set_memory_private` | Keep a memory on this Mac, or share it with the team (`remember(private=true)` does it at save time) |
+| 📝 Notes | `note_write` / `note_read` | Longer markdown write-ups with `[[links]]` (`[[PROJ-1]]`, `[[src/file.tsx]]`, `[[memory:63]]`, `[[Other note]]`); read shows links + "linked from" |
+| | `note_search` / `note_delete` | Find notes by words (`recall` lists matching notes too) / delete one |
 | 📒 Tasks | `task_start` | Start or reopen a ticket (fetches its Jira story) |
 | | `task_log` | Add a step; `kind="decision"` for choices + reasons |
 | | `task_checkpoint` | Save where you are + next steps (before switching) |
@@ -149,6 +151,8 @@ Same server, same port, **logged in automatically** (nothing to paste).
 | **Jira** | **Confluence sources** card (add a folder / page / space link to sync for the chat) · search & filter cached issues → story + the commits that implemented it |
 | **Code** | Toggle **Code** (by meaning or name) / **Files** (by file path, like "Go to file": name, folder, several words, initials like `ptp` = PaymentTemplatesPanel). Results show the "Why:" tickets; open a file to read it with line numbers and recent commits. **Select lines** anywhere → **Explain N lines** → location, git blame, story and a **local AI** explanation. Also **Explain this**, **Explain file**, **Paste code** |
 | **Memories** | Browse / search saved facts · filter Mine shared / Mine private / From team · **Shared / Private** button per memory · **Team sync** card with **Sync now** |
+| **Notes** | Simple markdown notes (yours and the AIs'): list + search, edit / preview, `[[links]]` as clickable chips (ticket → Jira, file → Code, note → note, a missing note → create it), **Links** and **Linked from** under each note, ⌘S saves |
+| **Graph** | How notes, Jira tickets, code files, memories and PRD pages connect. No centre: every note and its links; search or a **Graph** button (notes, Jira story, Code file) centres on one thing, 1–2 steps out. Drag, zoom, click for details, double-click to re-centre, filter by kind |
 | **Clean-up** | **Stale tasks** (active, nothing logged for 7+ days) with **Done / Pause** · **Possible duplicates** (most words of one memory are also in another — often the same fact saved twice in different words) and **Never recalled** (older than 14 days, never returned by `recall` since counting started) with **Delete** (asks first; teammates' memories and Claude file copies can't be deleted here) |
 | **Backups** | Files, next run, restore steps |
 | **Logs** | Live server log (AI tool calls, jobs, errors) + MLX GPU log, filterable |
@@ -362,6 +366,9 @@ ai-memory/
 ├── snippet.py              pasted code → locate + line blame + stories (explain_snippet)
 ├── chat.py                 product chat: Jira dependencies + PRDs + decisions + ticket files + code
 ├── confluence.py           Confluence pages linked from Jira: fetch, cache, search
+├── sso.py                  optional dashboard single sign-on (OIDC: WSO2 / Azure AD) + PUBLIC_URL
+├── notes.py                notes with [[links]]: tables, link parsing, note_* tools
+├── graph.py                graph view data: notes ⇄ tickets ⇄ files ⇄ memories ⇄ PRD pages
 ├── backup.py               weekday backups
 ├── dashboard.py            dashboard API, serves the web app, log capture
 ├── web/                    dashboard: React 19 + TypeScript + Vite + TanStack Query
@@ -395,6 +402,13 @@ Edit `.env`, then `docker compose up -d`. Full list with comments: `.env.example
 | `CONFLUENCE_SITES` | the `JIRA_URL` site | Sites whose Confluence pages may be read (chat, `confluence_page`); your login is sent there, so list only your own. Sources added on the dashboard add their site automatically |
 | `CONFLUENCE_MAX_SOURCE_PAGES` | `500` | Most pages synced per dashboard source |
 | `CONFLUENCE_EMAIL` / `CONFLUENCE_API_TOKEN` | = Jira login | Only if Confluence needs another login |
+| `PUBLIC_URL` | — | One more address the server answers on (a server for the team). No automatic login there: SSO or a token |
+| `MEMORY_BIND_IP` | `127.0.0.1` | Docker only: address the port listens on (`0.0.0.0` on a team server, behind HTTPS) |
+| `LOCAL_AUTO_LOGIN` | `on` | On localhost the dashboard logs itself in; `off` = SSO or token there too |
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | — (SSO off) | Optional dashboard single sign-on (WSO2 Identity Server, which can pass on to Azure AD). See SETUP.md 3b |
+| `OIDC_LABEL` / `OIDC_SCOPES` / `OIDC_GROUPS_CLAIM` | `WSO2` / `openid profile email groups` / `groups` | Button text, requested scopes, claim with the user's groups |
+| `OIDC_ALLOWED_GROUPS` / `OIDC_ALLOWED_USERS` | — (anyone WSO2 lets in) | Who may use the dashboard |
+| `OIDC_SESSION_HOURS` / `OIDC_CA_FILE` | `8` / — | How long a sign-in lasts; CA file for a company or self-signed WSO2 certificate |
 | `CODE_REINDEX_SECONDS` | `600` | Code + git refresh (`0` = off) |
 | `CODE_TEST_PENALTY` | `0.5` | Test files rank lower unless you ask about tests |
 | `STALE_TASK_DAYS` / `NEVER_RECALLED_DAYS` | `7` / `14` | Clean-up tab: when an active task counts as stale; how old an unrecalled memory must be to be listed |
@@ -425,6 +439,8 @@ MLX server (environment of the service): `MCS_LLM_MODEL` (default Qwen2.5-Coder-
 ## 12. Safety
 
 - Reachable only from **this Mac**; AI tools need the token; the dashboard uses a safe cookie.
+  With `PUBLIC_URL` (a team server) the page never logs itself in there: people sign in with SSO
+  (`OIDC_*`) or a token, and the SSO session opens only the dashboard, never `/mcp` or `/context`.
 - Repos are mounted **read-only** — ai-memory never changes your code.
 - `.env`, `data/`, `backups/` are personal and gitignored — never commit or share them.
 - Data stays on your Mac. What an AI reads from it goes to that AI's provider, like any chat;

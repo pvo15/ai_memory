@@ -1,11 +1,12 @@
 // "Go to file": fuzzy path search + a file viewer. Lines selected in the viewer
 // can be explained like search results (the parent page handles the selection).
-import { FileCode2, GitCommitHorizontal, Lightbulb, Search } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { FileCode2, GitCommitHorizontal, Lightbulb, Search, Share2 } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { useFile, useFindFiles } from '../api/hooks';
 import type { FileHit } from '../api/types';
 import { ago } from '../lib/format';
+import { graphHref, useHashParam } from '../lib/nav';
 import { Card, Empty, Tag, useDebounced } from './ui';
 
 /** Render a path with the matched characters highlighted. */
@@ -39,9 +40,14 @@ function FileViewer({ project, path, onExplain }: { project: string; path: strin
             title={<span className="mono path-title">{data.project ? `${data.project}/` : ''}{data.file}</span>}
             icon={<FileCode2 size={14} />}
             actions={
-                <button className="btn small" onClick={() => onExplain(data.text)} title="Which stories shaped this file?">
-                    <Lightbulb size={13} /> Explain file
-                </button>
+                <div className="row" style={{ gap: 6 }}>
+                    <a className="btn small" href={graphHref(`file:${data.project || project}/${data.file}`)} title="Tickets, notes and memories around this file">
+                        <Share2 size={13} /> Graph
+                    </a>
+                    <button className="btn small" onClick={() => onExplain(data.text)} title="Which stories shaped this file?">
+                        <Lightbulb size={13} /> Explain file
+                    </button>
+                </div>
             }
         >
             {data.why && <div className="why" style={{ marginBottom: 8 }}>{cleanWhy(data.why)}</div>}
@@ -72,6 +78,12 @@ function FileViewer({ project, path, onExplain }: { project: string; path: strin
 export function FileSearch({ onExplain, onSearchCode }: { onExplain: (code: string) => void; onSearchCode: (q: string) => void }) {
     const [text, setText] = useState('');
     const [open, setOpen] = useState<{ project: string; file: string } | null>(null);
+    const linked = useHashParam('file'); // #code?file=<repo>/<path> (a [[link]] or the graph)
+    useEffect(() => {
+        if (!linked) return;
+        // "<repo>/<path>" from the graph, or a plain path from a [[link]]: the server finds the repo.
+        setOpen({ project: '', file: linked });
+    }, [linked]);
     const q = useDebounced(text, 200);
     const { data, isFetching } = useFindFiles(q);
 

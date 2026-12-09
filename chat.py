@@ -27,7 +27,7 @@ KEY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+-\d+)\b")
 
 SYSTEM = (
     "You help a product owner understand tasks and the product. Use ONLY the material given "
-    "(Jira stories and their links, PRD / user-story pages from Confluence, recorded decisions, the files "
+    "(Jira stories and their links, PRD / user-story pages from Confluence, notes, recorded decisions, the files "
     "each ticket changed, code excerpts). "
     "Write for a non-developer: short paragraphs or bullets, plain words, no code unless asked.\n"
     "- Dependencies: say what the task belongs to (parent), what it is split into (subtasks / child "
@@ -71,6 +71,12 @@ def _line(con, key: str, rel: str = "") -> str:
 
 def dependencies(con, key: str) -> list[str]:
     """Parent, subtasks, child stories and issue links of one story, one line each."""
+    return [_line(con, k, rel) for k, rel in dependency_keys(con, key)]
+
+
+def dependency_keys(con, key: str) -> list[tuple[str, str]]:
+    """Parent, subtasks, child stories and issue links of one story: [(key, relation)].
+    Shared by the chat and the graph view (graph.py)."""
     r = _cached(con, key)
     if not r:
         return []
@@ -78,12 +84,13 @@ def dependencies(con, key: str) -> list[str]:
         f = json.loads(r["raw"] or "{}").get("fields", {})
     except ValueError:
         f = {}
-    rows, seen = [], set()
+    rows: list[tuple[str, str]] = []
+    seen: set[str] = set()
 
     def add(k: str, rel: str) -> None:
         if k and k not in seen:
             seen.add(k)
-            rows.append(_line(con, k, rel))
+            rows.append((k, rel))
 
     if f.get("parent"):
         add(f["parent"]["key"], "parent")
@@ -156,7 +163,7 @@ def gather(db, question: str, history: list[dict] | None = None, model: str = "l
             jira.get_story(db, k)
 
     parts: list[str] = []
-    sources = {"stories": [], "files": [], "code": [], "docs": []}
+    sources = {"stories": [], "files": [], "code": [], "docs": [], "notes": []}
     words = set(re.findall(r"[a-z0-9]{3,}", question.lower()))
     pages: list = []
     with closing(db()) as con:
@@ -206,6 +213,22 @@ def gather(db, question: str, history: list[dict] | None = None, model: str = "l
         sources["docs"].append({"title": pg["title"], "url": pg["url"]})
     if docs:
         parts.append("# Product documents (Confluence)\n\n" + "\n\n".join(docs))
+
+    # Notes (notes.py): the ones that link to these tickets first, then the ones matching the words.
+    import notes
+    note_chars = 1200 if model == "local" else 4000
+    picked: list[dict] = []
+    note_query = " ".join(w for w in re.findall(r"[a-z0-9]{3,}", KEY_RE.sub(" ", question).lower())
+                          if w not in confluence.STOP)
+    found_notes = [dict(r) for r in (notes.get(db, note_id=h["id"]) for h in
+                                     (notes.search(db, note_query, limit=3) if note_query else [])) if r]
+    for n in notes.for_tickets(db, keys, 2) + found_notes:
+        if n and all(n["id"] != p["id"] for p in picked) and len(picked) < (2 if model == "local" else 4):
+            picked.append(n)
+    if picked:
+        parts.append("# Notes\n\n" + "\n\n".join(
+            f"## Note: {n['title']}\n{confluence.relevant(n['body'], words, note_chars)}" for n in picked))
+        sources["notes"] = [{"id": n["id"], "title": n["title"]} for n in picked]
 
     # Search code by what the tickets are about, not by their keys: keys mostly match agent
     # instructions and docs that mention tickets.

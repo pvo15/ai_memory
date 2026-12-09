@@ -147,6 +147,61 @@ permission on it. Sync uses HTTPS + a token (the container has no SSH keys).
 
 ---
 
+## 3b. Dashboard single sign-on with WSO2 (optional)
+
+For an ai-memory **server** that the team opens in the browser. On your own Mac you don't need it:
+there the page logs itself in.
+
+What it adds: a **Sign in with WSO2** button in the login dialog, and your name in the header.
+The other logins stay as they are: the automatic login on localhost and the pasted token. The AI
+tools and the session hooks keep using the token; an SSO sign-in opens only the dashboard
+(never `/mcp` or `/context`).
+
+**1. In WSO2 Identity Server**: Console → Applications → New → *Traditional Web Application*,
+protocol *OpenID Connect*:
+
+| Field | Value |
+|---|---|
+| Authorized redirect URL | `<PUBLIC_URL>/auth/callback`, e.g. `https://ai-memory.your-company.lan/auth/callback` |
+| Allowed grant types | Code |
+| PKCE | on (S256) |
+| User attributes / scopes | username, email; **groups** if you limit access by group |
+
+Copy the **Client ID** and **Client secret**. The issuer is `https://<wso2-host>/oauth2/token`
+(the app's *Info* tab shows it). WSO2 can pass the sign-in on to Azure AD (Entra ID) as a
+connection; nothing changes in ai-memory for that.
+
+**2. In ai-memory's `.env`**, then `docker compose up -d`:
+
+```bash
+PUBLIC_URL=https://ai-memory.your-company.lan
+MEMORY_BIND_IP=0.0.0.0
+OIDC_ISSUER=https://wso2.your-company.lan:9443/oauth2/token
+OIDC_CLIENT_ID=<client id>
+OIDC_CLIENT_SECRET=<client secret>
+OIDC_ALLOWED_GROUPS=ai-memory-users     # optional: empty = anyone WSO2 lets into the app
+```
+
+The log then shows `dashboard SSO: on (WSO2, …)`.
+
+**3. HTTPS.** Put the server behind a reverse proxy with a certificate (nginx, Caddy, Traefik)
+that passes the browser's original `Host` header. Plain http works for a test, but the session
+cookie then travels unencrypted. A proxy on the same machine that forwards with `Host: localhost`
+would give everyone the automatic localhost login: pass the original host, or set
+`LOCAL_AUTO_LOGIN=off`. If WSO2 has a company or self-signed certificate, copy its CA file into
+`data/` and set `OIDC_CA_FILE=/data/company-ca.pem`.
+
+| Problem | Fix |
+|---|---|
+| `only localhost or …` (421) | The browser's address must have `PUBLIC_URL`'s host name; the proxy must pass the original `Host` |
+| WSO2 says the redirect URI doesn't match | Register exactly `<PUBLIC_URL>/auth/callback` |
+| "not allowed to use this dashboard" | Add the person to a group in `OIDC_ALLOWED_GROUPS` (WSO2 may send `PRIMARY/group`; both forms match) |
+| "Could not reach the identity provider" | The server must reach WSO2: DNS, firewall, and `OIDC_CA_FILE` for its certificate |
+
+Not part of this yet: personal tokens for the AI tools, and recording *who* saved a memory.
+
+---
+
 ## 4. Sharing this project with the team
 
 ai-memory is a git repo. `.gitignore` already keeps secrets and personal data out. Before

@@ -1,16 +1,21 @@
-import { Search } from 'lucide-react';
-import { useState } from 'react';
+import { Search, Share2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import { useJira, useJiraStory, useOverview } from '../api/hooks';
 import { ConfluenceSources } from '../components/ConfluenceSources';
 import { Markdown } from '../components/Markdown';
 import { Card, Empty, Tag, useDebounced } from '../components/ui';
 import { ago } from '../lib/format';
+import { graphHref, useHashParam } from '../lib/nav';
 
 export function JiraPage() {
     const [text, setText] = useState('');
     const [status, setStatus] = useState('');
     const [key, setKey] = useState<string | null>(null);
+    const linked = useHashParam('key'); // #jira?key=PROJ-1 (a [[link]] or the graph)
+    useEffect(() => {
+        if (linked) setKey(linked.toUpperCase());
+    }, [linked]);
     const q = useDebounced(text);
     const { data: o } = useOverview(false);
     const { data: rows = [], isFetching } = useJira(q, q ? '' : status);
@@ -54,7 +59,15 @@ export function JiraPage() {
                     </table>
                     {!rows.length && <Empty>No matches</Empty>}
                 </Card>
-                <Card title={key ? `${key} · ${story?.commits.length ?? 0} commits` : 'Story'} className="sticky">
+                <Card
+                    title={key ? `${key} · ${story?.commits.length ?? 0} commits` : 'Story'}
+                    className="sticky"
+                    actions={key ? (
+                        <a className="btn small" href={graphHref(`ticket:${key}`)} title="Show this ticket's notes, files, memories and related tickets as a graph">
+                            <Share2 size={13} /> Graph
+                        </a>
+                    ) : undefined}
+                >
                     {!key && <Empty>Select an issue to read it, with the commits that implemented it.</Empty>}
                     {story?.story && <Markdown source={story.story.text} />}
                     {story && !story.story && <Empty>Not cached.</Empty>}

@@ -5,6 +5,8 @@ import {
     Brain,
     Code2,
     FileText,
+    NotebookPen,
+    Share2,
     KeyRound,
     LayoutDashboard,
     MemoryStick,
@@ -13,6 +15,7 @@ import {
     ScrollText,
     Sparkles,
     Ticket,
+    UserRound,
 } from 'lucide-react';
 import { useEffect, useState, type ComponentType } from 'react';
 
@@ -40,7 +43,7 @@ function useNewVersion(): boolean {
 }
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 
-import { useOverview, type Poll } from './api/hooks';
+import { useMe, useOverview, type Poll } from './api/hooks';
 import { HeaderMonitor } from './components/Monitor';
 import { StatusPill } from './components/ui';
 import { ago, duration } from './lib/format';
@@ -53,6 +56,9 @@ import { LogsPage } from './pages/Logs';
 import { MemoriesPage } from './pages/Memories';
 import { OverviewPage } from './pages/Overview';
 import { RulesPage } from './pages/Rules';
+import { NotesPage } from './pages/Notes';
+import { GraphPage } from './pages/Graph';
+import { hashTab } from './lib/nav';
 
 const TABS = {
     overview: { label: 'Overview', icon: LayoutDashboard },
@@ -60,6 +66,8 @@ const TABS = {
     code: { label: 'Code', icon: Code2 },
     rules: { label: 'Rules', icon: FileText },
     memories: { label: 'Memories', icon: Brain },
+    notes: { label: 'Notes', icon: NotebookPen },
+    graph: { label: 'Graph', icon: Share2 },
     cleanup: { label: 'Clean-up', icon: Sparkles },
     backups: { label: 'Backups', icon: Archive },
     logs: { label: 'Logs', icon: ScrollText },
@@ -68,7 +76,7 @@ const TABS = {
 type TabKey = keyof typeof TABS;
 
 const tabFromHash = (): TabKey => {
-    const h = location.hash.slice(1);
+    const h = hashTab(); // "#jira?key=PROJ-1" -> "jira"
     return h in TABS ? (h as TabKey) : 'overview';
 };
 
@@ -97,6 +105,7 @@ function Header({ poll, setAuto, auto, onToken }: { poll: Poll; auto: boolean; s
     const { data: o, isError, dataUpdatedAt } = useOverview(poll);
     const fetching = useIsFetching() > 0;
     const qc = useQueryClient();
+    const me = useMe().data;
     return (
         <header className="topbar">
             <span className="brand"><MemoryStick size={18} aria-hidden /> ai-memory</span>
@@ -131,9 +140,15 @@ function Header({ poll, setAuto, auto, onToken }: { poll: Poll; auto: boolean; s
             <button className="btn btn-icon" onClick={toggleTheme} title="Toggle light / dark" aria-label="Toggle theme">
                 <Moon size={15} />
             </button>
-            <button className="btn btn-icon" onClick={onToken} title="Login" aria-label="Login">
-                <KeyRound size={15} />
-            </button>
+            {me?.via === 'sso' ? (
+                <button className="btn" onClick={onToken} title={`Signed in with ${me.label} (${me.user}) — sign out here`} data-testid="sso-user">
+                    <UserRound size={14} aria-hidden /> {me.name || me.user}
+                </button>
+            ) : (
+                <button className="btn btn-icon" onClick={onToken} title="Login" aria-label="Login">
+                    <KeyRound size={15} />
+                </button>
+            )}
         </header>
     );
 }
@@ -170,6 +185,8 @@ export function App({ onToken }: { onToken: () => void }) {
                 {tab === 'code' && <CodePage />}
                 {tab === 'rules' && <RulesPage />}
                 {tab === 'memories' && <MemoriesPage />}
+                {tab === 'notes' && <NotesPage />}
+                {tab === 'graph' && <GraphPage />}
                 {tab === 'cleanup' && <CleanupPage />}
                 {tab === 'backups' && <BackupsPage />}
                 {tab === 'logs' && <LogsPage poll={poll} />}

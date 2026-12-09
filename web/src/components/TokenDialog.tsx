@@ -1,7 +1,8 @@
-import { CircleCheck, CircleX, Copy, KeyRound, Loader2, LogIn, X } from 'lucide-react';
+import { CircleCheck, CircleX, Copy, KeyRound, Loader2, LogIn, LogOut, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { checkToken, serverUp, tokenStore } from '../api/client';
+import { apiFetch, authInfo, checkToken, serverUp, ssoSignIn, ssoSignOut, tokenStore, type AuthInfo } from '../api/client';
+import type { AuthMe } from '../api/types';
 
 /** Why the dialog is open: automatic login failed, or the user clicked the key button. */
 export type LoginReason = 'failed' | 'manual';
@@ -42,10 +43,15 @@ export function TokenDialog({ open, reason, onClose, onLoggedIn }: {
     const [value, setValue] = useState('');
     const [tokenState, setTokenState] = useState<'idle' | 'checking' | 'wrong' | 'offline'>('idle');
     const [saved, setSaved] = useState(!!tokenStore.get());
+    // Optional single sign-on, and whether this page runs on localhost (automatic login) or on PUBLIC_URL.
+    const [auth, setAuth] = useState<AuthInfo | null>(null);
+    const [me, setMe] = useState<AuthMe | null>(null);
 
     const check = () => {
         setServer('checking');
         void serverUp().then((up) => setServer(up ? 'up' : 'down'));
+        void authInfo().then(setAuth);
+        apiFetch<AuthMe>('/api/auth/me').then(setMe, () => setMe(null));
     };
 
     useEffect(() => {
@@ -75,6 +81,20 @@ export function TokenDialog({ open, reason, onClose, onLoggedIn }: {
     };
 
     const failed = reason === 'failed';
+    const local = auth?.local ?? true; // on PUBLIC_URL the page never logs itself in
+    const sso = !!auth?.sso;
+    const ssoButton = (primary: boolean) => (
+        <button
+            type="button"
+            className={primary ? 'btn btn-primary' : 'btn'}
+            style={primary ? { width: '100%', justifyContent: 'center', padding: '10px 14px' } : undefined}
+            onClick={ssoSignIn}
+            autoFocus={primary}
+            data-testid="sso-sign-in"
+        >
+            <ShieldCheck size={16} aria-hidden /> Sign in with {auth?.label}
+        </button>
+    );
 
     return (
         <dialog
@@ -88,7 +108,7 @@ export function TokenDialog({ open, reason, onClose, onLoggedIn }: {
         >
             <div className="row" style={{ marginBottom: 6, flexWrap: 'nowrap' }}>
                 <h3 id="login-title" className="row" style={{ margin: 0, flex: 1 }}>
-                    <KeyRound size={18} aria-hidden /> {failed ? 'Please log in again' : 'Login'}
+                    <KeyRound size={18} aria-hidden /> {failed ? (local ? 'Please log in again' : 'Sign in') : 'Login'}
                 </h3>
                 {!failed && (
                     <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close">
@@ -117,7 +137,16 @@ export function TokenDialog({ open, reason, onClose, onLoggedIn }: {
             {server === 'up' && (
                 <>
                     {/* 2. The one-click fix */}
-                    {failed ? (
+                    {failed && !local ? (
+                        <>
+                            <p className="muted">
+                                {sso
+                                    ? `Sign in with your company account (${auth?.label}).`
+                                    : 'This address needs a token from the ai-memory admin.'}
+                            </p>
+                            {sso && ssoButton(true)}
+                        </>
+                    ) : failed ? (
                         <>
                             <p className="muted">
                                 The server is running, but this page is no longer logged in. This normally happens after
@@ -132,12 +161,26 @@ export function TokenDialog({ open, reason, onClose, onLoggedIn }: {
                             >
                                 <LogIn size={16} aria-hidden /> Log in again
                             </button>
+                            {sso && <p className="row" style={{ marginTop: 10 }}>{ssoButton(false)}</p>}
                         </>
-                    ) : (
-                        <p className="row">
+                    ) : me?.via === 'sso' ? (
+                        <div className="row" data-testid="sso-signed-in">
                             <CircleCheck size={16} color="var(--good)" aria-hidden />
-                            {saved ? 'Logged in with a saved token.' : 'Logged in automatically. Nothing to do.'}
-                        </p>
+                            <span className="grow">
+                                Signed in as <b>{me.name || me.user}</b> ({me.user}) with {me.label}.
+                            </span>
+                            <button type="button" className="btn" onClick={() => void ssoSignOut()} data-testid="sso-sign-out">
+                                <LogOut size={14} aria-hidden /> Sign out
+                            </button>
+                        </div>
+                    ) : (
+                        <>
+                            <p className="row">
+                                <CircleCheck size={16} color="var(--good)" aria-hidden />
+                                {saved ? 'Logged in with a saved token.' : 'Logged in automatically. Nothing to do.'}
+                            </p>
+                            {sso && <p className="row">{ssoButton(false)}</p>}
+                        </>
                     )}
                     {!failed && saved && (
                         <p className="muted small row">
@@ -156,7 +199,7 @@ export function TokenDialog({ open, reason, onClose, onLoggedIn }: {
                     )}
 
                     {/* 3. Fallback: paste the token */}
-                    <details style={{ marginTop: 16 }}>
+                    <details style={{ marginTop: 16 }} open={failed && !local && !sso}>
                         <summary className="muted" style={{ cursor: 'pointer' }}>
                             {failed ? 'Still asks to log in? Use your token instead' : 'Log in with your token instead'}
                         </summary>
@@ -167,11 +210,19 @@ export function TokenDialog({ open, reason, onClose, onLoggedIn }: {
                                 void connect();
                             }}
                         >
-                            <p className="small" style={{ margin: '0 0 6px' }}>
-                                <b>Step 1.</b> Copy this command, paste it in Terminal and press Enter. It copies your
-                                token (nothing is shown on screen):
-                            </p>
-                            <CopyLine cmd={TOKEN_CMD} />
+                            {local ? (
+                                <>
+                                    <p className="small" style={{ margin: '0 0 6px' }}>
+                                        <b>Step 1.</b> Copy this command, paste it in Terminal and press Enter. It copies your
+                                        token (nothing is shown on screen):
+                                    </p>
+                                    <CopyLine cmd={TOKEN_CMD} />
+                                </>
+                            ) : (
+                                <p className="small" style={{ margin: '0 0 6px' }}>
+                                    <b>Step 1.</b> Get the token from whoever runs this ai-memory server.
+                                </p>
+                            )}
                             <p className="small" style={{ margin: '12px 0 6px' }}>
                                 <b>Step 2.</b> Paste the token here (⌘V) and press <b>Log in</b>:
                             </p>
@@ -205,8 +256,8 @@ export function TokenDialog({ open, reason, onClose, onLoggedIn }: {
                                 </p>
                             )}
                             <p className="muted small" style={{ marginBottom: 0 }}>
-                                The token stays in this browser only. If automatic login keeps failing, your browser may
-                                be blocking cookies for localhost.
+                                The token stays in this browser only.
+                                {local && ' If automatic login keeps failing, your browser may be blocking cookies for localhost.'}
                             </p>
                         </form>
                     </details>

@@ -5,6 +5,7 @@ import { useCodeSearch, useOverview } from '../api/hooks';
 import type { CodeResult } from '../api/types';
 import { ExplainModal } from '../components/Explain';
 import { FileSearch } from '../components/FileSearch';
+import { useHashParam } from '../lib/nav';
 import { Card, Empty, Tag } from '../components/ui';
 import { dedent } from '../lib/format';
 
@@ -87,6 +88,10 @@ export function CodePage() {
             /* ignore */
         }
     };
+    const linkedFile = useHashParam('file'); // a [[link]] or the graph opens a file: show the file viewer
+    useEffect(() => {
+        if (linkedFile) switchMode('files');
+    }, [linkedFile]); // eslint-disable-line react-hooks/exhaustive-deps
     const { data, isFetching, error } = useCodeSearch(submitted.q, submitted.path);
 
     // Show the "Explain lines" popup when code inside a result is selected.

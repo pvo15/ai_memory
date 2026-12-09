@@ -241,3 +241,40 @@ a.btn { text-decoration: none; color: inherit; }
 .chat-sources a.tag { color: var(--accent); text-decoration: none; }
 .chat-sources a.tag:hover { text-decoration: underline; }
 .error-text { color: var(--critical); }
+
+/* ---------------------------------------------------------------- notes, [[links]], graph */
+:root { --k-note: #8b5cf6; --k-ticket: #3b82f6; --k-file: #10b981; --k-memory: #f59e0b; --k-page: #14b8a6; }
+a.wikilink { text-decoration: none; border: 1px solid transparent; cursor: pointer; }
+a.wikilink:hover { text-decoration: underline; }
+.wl-note { color: var(--k-note); border-color: color-mix(in srgb, var(--k-note) 35%, transparent); }
+.wl-ticket { color: var(--k-ticket); border-color: color-mix(in srgb, var(--k-ticket) 35%, transparent); }
+.wl-file { color: var(--k-file); border-color: color-mix(in srgb, var(--k-file) 35%, transparent); font-family: ui-monospace, monospace; }
+.wl-memory { color: var(--k-memory); border-color: color-mix(in srgb, var(--k-memory) 35%, transparent); }
+.notes-split { grid-template-columns: minmax(260px, .8fr) minmax(420px, 1.6fr); }
+.note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.note-item { display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px; color: var(--text); text-decoration: none; }
+.note-item:hover { background: var(--surface-2); }
+.note-item.selected { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.note-snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-form { display: grid; gap: 8px; }
+.note-body { min-height: 320px; resize: vertical; font-size: 13px; line-height: 1.5; }
+.note-links { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 6px; }
+.note-links h3 { display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 10px 0 4px; }
+.note-links ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.graph-wrap { display: grid; grid-template-columns: 1fr 300px; gap: 14px; align-items: start; }
+.graph-canvas { width: 100%; height: 640px; background: var(--surface-2); border-radius: var(--radius); cursor: grab; touch-action: none; user-select: none; }
+.graph-canvas.dragging { cursor: grabbing; }
+.graph-canvas .edge { stroke: var(--text-3); stroke-opacity: .45; }
+.graph-canvas .node { cursor: pointer; }
+.graph-canvas .node circle { stroke: var(--surface); stroke-width: 2; }
+.graph-canvas .node.missing circle { fill-opacity: .25; stroke-dasharray: 3 2; stroke: var(--text-3); }
+.graph-canvas .node.center circle, .graph-canvas .node.selected circle { stroke: var(--text); stroke-width: 3; }
+.graph-canvas .node text { font-size: 11px; fill: var(--text); paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; pointer-events: none; }
+.graph-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.graph-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.graph-legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.graph-find { position: relative; }
+.graph-find ul { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; list-style: none; margin: 4px 0 0; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); max-height: 320px; overflow: auto; }
+.graph-find li button { width: 100%; text-align: left; background: none; border: 0; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: var(--text); display: grid; gap: 2px; }
+.graph-find li button:hover { background: var(--surface-2); }
+@media (max-width: 1000px) { .graph-wrap { grid-template-columns: 1fr; } }

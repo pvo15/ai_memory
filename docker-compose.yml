@@ -9,7 +9,9 @@ services:
       MEMORY_DB: /data/memory.db
       PROJECTS_HOST_DIR: ${PROJECTS_DIR:-${HOME}/Desktop/projects}   # shown on the dashboard
     ports:
-      - "127.0.0.1:8765:8765"   # only reachable from this Mac
+      # Default: only reachable from this Mac. A server for the team (with PUBLIC_URL, ideally behind
+      # HTTPS) sets MEMORY_BIND_IP=0.0.0.0 or the address its reverse proxy connects to.
+      - "${MEMORY_BIND_IP:-127.0.0.1}:8765:8765"
     volumes:
       - ./data:/data
       - ./backups:/backups      # daily backups, separate from data/ on purpose

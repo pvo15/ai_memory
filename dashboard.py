@@ -268,7 +268,10 @@ def list_files_api(db, q: str, project: str) -> dict:
 def file_api(db, path: str, project: str) -> dict:
     """project = the repo the file came from (a search result's `project`); read_file
     serves indexed files only."""
-    p = project if project in codesearch.CODE_PROJECTS else codesearch.default_project("")
+    p = project if project in codesearch.CODE_PROJECTS else ""
+    if not p:  # a [[link]] may give "<repo>/<path>" or just "<path>": find the repo that has it
+        hit = codesearch.resolve_file(db, list(codesearch.CODE_PROJECTS), path)
+        p, path = hit if hit else (codesearch.default_project(""), path)
     f = codesearch.read_file(p, path, db)
     if "error" in f:
         return f
@@ -710,6 +713,36 @@ async def handle_api(db, scope, send, receive=None):
             return await _send_json(send, await run(jira_detail, db, q.get("key", "")))
         if path == "/api/memories":
             return await _send_json(send, await run(list_memories, db, q.get("q", "")))
+        if path.startswith("/api/note") or path.startswith("/api/graph"):
+            import graph
+            import notes
+            if path == "/api/notes":
+                return await _send_json(send, {"notes": await run(notes.search, db, q.get("q", ""), q.get("project", ""), 200)})
+            if path == "/api/note" and method == "GET":
+                d = await run(lambda: notes.detail(db, int(q.get("id") or 0), q.get("title", "")))
+                return await _send_json(send, d if d else {"error": "no such note"}, 200 if d else 404)
+            if path == "/api/note/save" and method == "POST":
+                b = await _read_body(receive)
+                import sync
+                if sync.SECRET_RE.search(b.get("body", "") or "") or sync.SECRET_RE.search(b.get("title", "") or ""):
+                    return await _send_json(send, {"ok": False, "error": "This looks like it contains a secret (token, "
+                                                   "password, key). Remove the value and save again."}, 400)
+                ok, msg, nid = await run(lambda: notes.save(
+                    db, b.get("title", ""), b.get("body", ""), b.get("project", ""), b.get("tags", ""),
+                    bool(b.get("private")), "dashboard", int(b.get("id") or 0)))
+                return await _send_json(send, {"ok": ok, "message": msg, "id": nid} if ok else {"ok": False, "error": msg},
+                                        200 if ok else 400)
+            if path == "/api/note/delete" and method == "POST":
+                b = await _read_body(receive)
+                ok, msg = await run(notes.delete, db, int(b.get("id") or 0))
+                return await _send_json(send, {"ok": ok, "message": msg} if ok else {"ok": False, "error": msg},
+                                        200 if ok else 400)
+            if path == "/api/graph":
+                kinds = {k for k in q.get("kinds", "").split(",") if k} or None
+                return await _send_json(send, await run(lambda: graph.build(
+                    db, q.get("center", ""), int(q.get("depth") or 1), kinds, int(q.get("limit") or 150))))
+            if path == "/api/graph/find":
+                return await _send_json(send, {"results": await run(graph.find, db, q.get("q", ""))})
         if path == "/api/code/files":
             return await _send_json(send, await run(list_files_api, db, q.get("q", ""), q.get("project", "")))
         if path == "/api/code/file":

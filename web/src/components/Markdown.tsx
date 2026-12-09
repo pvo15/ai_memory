@@ -1,17 +1,31 @@
 // A tiny, SAFE markdown renderer for briefings and Jira stories: it builds React
 // elements (never innerHTML), so text from Jira or an AI can't inject markup.
-// Supports: #-headings, - lists, | tables |, ``` fences, `code`, **bold**, _(muted notes)_.
+// Supports: #-headings, - lists, | tables |, ``` fences, `code`, **bold**, _(muted notes)_,
+// and [[links]] (notes.py rules: [[PROJ-1]], [[repo/src/file.tsx]], [[memory:63]], [[Note title|label]]).
 import type { ReactNode } from 'react';
+
+import { classifyLink, linkHref } from '../lib/nav';
+
+export function WikiLink({ raw, label }: { raw: string; label?: string }) {
+    const { kind, target } = classifyLink(raw);
+    const text = label?.trim() || (kind === 'file' ? target.split('/').pop() : kind === 'memory' ? `memory ${target}` : target);
+    return (
+        <a className={`tag wikilink wl-${kind}`} href={linkHref(kind, target)} title={`${kind}: ${target}`}>
+            {text}
+        </a>
+    );
+}
 
 function inline(text: string): ReactNode[] {
     const out: ReactNode[] = [];
-    const re = /`([^`]+)`|\*\*([^*]+)\*\*|_\(([^)]*)\)_/g;
+    const re = /`([^`]+)`|\*\*([^*]+)\*\*|_\(([^)]*)\)_|\[\[([^[\]\n|]{1,200})(?:\|([^[\]\n]{0,200}))?\]\]/g;
     let last = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text))) {
         if (m.index > last) out.push(text.slice(last, m.index));
         if (m[1] !== undefined) out.push(<code key={m.index}>{m[1]}</code>);
         else if (m[2] !== undefined) out.push(<b key={m.index}>{m[2]}</b>);
+        else if (m[4] !== undefined) out.push(<WikiLink key={m.index} raw={m[4]} label={m[5]} />);
         else out.push(<span key={m.index} className="muted">({m[3]})</span>);
         last = re.lastIndex;
     }

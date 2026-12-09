@@ -19,9 +19,11 @@ Your data is one SQLite file and never leaves your Mac.
 | 🔎 **Code search** | By meaning (GPU embeddings) and by name, plus fuzzy file search (`ptp` → `PaymentTemplatesPanel`) |
 | 🕰 **"Why" layer** | Paste code → the commits that wrote those exact lines → their Jira story |
 | 💬 **Product chat** | **Ask** window on every dashboard tab: "what does PROJ-142 depend on?", "which frontend and backend code does it touch?". Answers from Jira (story, parent, subtasks, links), the PRD / user-story pages stories link to in Confluence, decisions and the code each ticket changed in all linked repos. Local model by default, or Claude through your own Claude Code login (no API key) |
+| 📝 **Notes + graph** | Simple markdown notes (you on the dashboard, the AIs with `note_write`) that link with `[[PROJ-142]]`, `[[src/file.tsx]]`, `[[Other note]]`; a **Graph** tab shows how notes, tickets, files, memories and PRD pages connect (like Obsidian's graph view) |
 | 🔌 **Connect repos** | Pick a repo from your projects folder on the dashboard (or ask the AI) — indexed at once, no `.env` edit, no restart |
 | 🧹 **Clean-up** | Dashboard tab listing stale tasks, near-duplicate memories and memories `recall` never returns, with Done / Pause / Delete |
 | 📊 **Dashboard** | http://localhost:8765/ui: health, running jobs, connected repos, Jira, code + local AI explain, memories, clean-up, backups, logs, cheat sheet |
+| 🔐 **Single sign-on** (optional) | On a server for the team: **Sign in with WSO2** (which can pass on to Azure AD) for the dashboard, next to the automatic localhost login and the token ([SETUP 3b](SETUP.md#3b-dashboard-single-sign-on-with-wso2-optional)) |
 | 🛟 **Ops** | Backups Mon–Fri, health checks, stoppable background jobs |
 
 ## How it fits together
@@ -296,6 +298,8 @@ Good to know: a deleted memory stays in the repo's **git history**. Settings you
 | Path | What it is |
 |---|---|
 | `memory_server.py` | Server entry: MCP tools, auth (token + dashboard cookie), `/context`, schedulers |
+| `sso.py` | Optional dashboard single sign-on (OpenID Connect: WSO2, Azure AD) and `PUBLIC_URL` |
+| `notes.py` · `graph.py` | Notes with `[[links]]` (`note_write` / `note_read` / `note_search` / `note_delete`) · graph view data (notes, tickets, files, memories, PRD pages) |
 | `tasks.py` · `jira.py` · `rules.py` | Task journal · Jira fetch/cache/sync · project rules |
 | `codesearch.py` · `githistory.py` · `snippet.py` | Code index + search · git history · pasted-code explain |
 | `chat.py` · `confluence.py` | Product chat: gathers Jira dependencies, PRD pages, decisions, ticket files (web + API) and matching code · Confluence pages linked from Jira (fetch, cache, search, `confluence_page`) |

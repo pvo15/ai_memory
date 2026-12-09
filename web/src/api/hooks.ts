@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { apiFetch, qs } from './client';
 import type {
     ActionName,
+    AuthMe,
     AvailableRepo,
     BackupFile,
     ChatModel,
@@ -12,12 +13,16 @@ import type {
     Explanation,
     FileHit,
     FileView,
+    GraphData,
+    GraphNode,
     Health,
     JiraDetail,
     JiraRow,
     Job,
     LogLine,
     Memory,
+    NoteDetail,
+    NoteHit,
     Overview,
     RuleFileView,
     RuleHit,
@@ -30,6 +35,10 @@ export type Poll = number | false;
 
 export const useOverview = (poll: Poll) =>
     useQuery({ queryKey: ['overview'], queryFn: () => apiFetch<Overview>('/api/overview'), refetchInterval: poll });
+
+/** How this browser is logged in (token, automatic localhost cookie, or single sign-on). */
+export const useMe = () =>
+    useQuery({ queryKey: ['me'], queryFn: () => apiFetch<AuthMe>('/api/auth/me'), staleTime: 60_000 });
 
 export const useJobs = (poll: Poll) =>
     useQuery({ queryKey: ['jobs'], queryFn: () => apiFetch<Record<string, Job>>('/api/jobs'), refetchInterval: poll });
@@ -254,3 +263,64 @@ export function useConfluenceSourceAction() {
         },
     });
 }
+
+// ---------------------------------------------------------------- notes + graph
+export const useNotes = (q: string) =>
+    useQuery({
+        queryKey: ['notes', q],
+        queryFn: () => apiFetch<{ notes: NoteHit[] }>(`/api/notes?${qs({ q })}`),
+        placeholderData: keepPreviousData,
+    });
+
+export const useNote = (id: number | null, title: string | null) =>
+    useQuery({
+        queryKey: ['note', id, title],
+        queryFn: async () => {
+            try {
+                return await apiFetch<NoteDetail>(`/api/note?${qs({ id: id ?? undefined, title: title ?? undefined })}`);
+            } catch (e) {
+                if ((e as Error).message === 'no such note') return null;
+                throw e;
+            }
+        },
+        enabled: !!id || !!title,
+    });
+
+export function useNoteSave() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (v: { id?: number; title: string; body: string; project: string; tags: string; private: boolean }) =>
+            postJson<Result & { id: number }>('/api/note/save', v),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: ['notes'] });
+            void qc.invalidateQueries({ queryKey: ['note'] });
+            void qc.invalidateQueries({ queryKey: ['graph'] });
+        },
+    });
+}
+
+export function useNoteDelete() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (id: number) => postJson<Result>('/api/note/delete', { id }),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: ['notes'] });
+            void qc.invalidateQueries({ queryKey: ['note'] });
+            void qc.invalidateQueries({ queryKey: ['graph'] });
+        },
+    });
+}
+
+export const useGraph = (center: string, depth: number, kinds: string[]) =>
+    useQuery({
+        queryKey: ['graph', center, depth, kinds.join(',')],
+        queryFn: () => apiFetch<GraphData>(`/api/graph?${qs({ center, depth, kinds: kinds.join(',') })}`),
+        placeholderData: keepPreviousData,
+    });
+
+export const useGraphFind = (q: string) =>
+    useQuery({
+        queryKey: ['graph-find', q],
+        queryFn: () => apiFetch<{ results: Pick<GraphNode, 'id' | 'kind' | 'label' | 'summary'>[] }>(`/api/graph/find?${qs({ q })}`),
+        enabled: q.trim().length > 1,
+    });
