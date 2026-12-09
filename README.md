@@ -70,7 +70,7 @@ Then **restart** your AI tools. Full steps: [SETUP.md](SETUP.md).
 
 | Need | Required? | Why |
 |---|---|---|
-| macOS, Apple Silicon | Recommended | The GPU runs "meaning" code search and the local Explain AI. Intel: works without them (`MLX=off`) |
+| macOS, Apple Silicon | Recommended | The GPU runs "meaning" code search, the local Explain AI and the chat. Intel Mac or a Linux server: works without them (`MLX=off`; on a server also `MLX_LOG_FILE=/dev/null`) |
 | Docker (OrbStack or Docker Desktop) | Yes (way A) | Runs the server. `brew install --cask orbstack` |
 | git, python3, curl, openssl | Yes | Used by setup and the hooks (already on macOS) |
 | `uv` | With MLX | Installs the GPU server (setup does it if Homebrew exists) |

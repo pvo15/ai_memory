@@ -647,17 +647,23 @@ async def _stream_chat(db, body: dict, send, receive=None) -> None:
         await _start_text_stream(send)
         await send({"type": "http.response.body", "body": b"Ask a question first.", "more_body": False})
         return
+    # Check the model first: no point gathering stories and code for a model that can't answer.
+    available = await loop.run_in_executor(None, chat.models)
+    if not available[model]:
+        if model == "local" and codesearch.MLX_MODE == "off":
+            why = "The local model is turned off here (MLX=off, e.g. on a server)."
+        elif model == "local":
+            why = "The local model is off: MLX isn't working (start the MLX helper, or scripts/install-mlx.sh)."
+        else:
+            why = ("Claude is not available: the MLX helper on your Mac must be updated (scripts/install-mlx.sh) "
+                   "and the claude CLI installed and signed in (claude auth login).")
+        await _start_text_stream(send)
+        await send({"type": "http.response.body", "body": why.encode(), "more_body": False})
+        return
     g = await loop.run_in_executor(None, chat.gather, db, question, history, model)
     await _start_text_stream(send)
     head = json.dumps({"model": model, "ms": g["ms"], **g["sources"]})
     await send({"type": "http.response.body", "body": f"@@sources {head}\n".encode(), "more_body": True})
-    available = await loop.run_in_executor(None, chat.models)
-    if not available[model]:
-        why = ("The local model needs the MLX helper on your Mac (scripts/install-mlx.sh)." if model == "local" else
-               "Claude is not available: the MLX helper on your Mac must be updated (scripts/install-mlx.sh) "
-               "and the claude CLI installed and signed in (claude auth login).")
-        await send({"type": "http.response.body", "body": why.encode(), "more_body": False})
-        return
     payload = {"system": chat.SYSTEM, "prompt": chat.prompt(question, g["context"], history)}
     if model == "local":
         payload["max_tokens"] = 900

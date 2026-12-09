@@ -223,13 +223,15 @@ export function useConnectRepo() {
     });
 }
 
-/** Which chat answer models the Mac helper offers right now. */
+/** Which chat answer models the Mac helper offers right now. Re-checked every 15 s while the chat
+ *  is open, so Local turns off as soon as MLX stops working (and back on when it returns). */
 export const useChatModels = (enabled: boolean) =>
     useQuery({
         queryKey: ['chat-models'],
         queryFn: () => apiFetch<Record<ChatModel, boolean>>('/api/chat/models'),
         enabled,
         staleTime: 15_000,
+        refetchInterval: enabled ? 15_000 : false,
     });
 
 /** Confluence folders / pages / spaces synced for the chat (polls while one is syncing). */

@@ -6,7 +6,7 @@ import { FileCode2, FileText, MessageCircle, Send, Square, Ticket, Trash2, X } f
 import { useEffect, useRef, useState } from 'react';
 
 import { apiStream } from '../api/client';
-import { useChatModels } from '../api/hooks';
+import { useChatModels, useOverview } from '../api/hooks';
 import type { ChatModel, ChatSources } from '../api/types';
 import { Markdown } from './Markdown';
 
@@ -74,6 +74,13 @@ export function ChatWidget() {
     const abort = useRef<AbortController | null>(null);
     const end = useRef<HTMLDivElement>(null);
     const models = useChatModels(open).data;
+    // MLX=off (Intel Mac or a server): the local model never exists here, so its button is hidden.
+    const mlxOff = useOverview(false).data?.mlx.mode === 'off';
+    const shownModels: ChatModel[] = mlxOff ? ['claude'] : ['local', 'claude'];
+    // A model counts as usable until the first check says otherwise.
+    const usable = (m: ChatModel) => !models || models[m];
+    // Neither model answers: MLX=off (Intel Mac or a server) or the Mac helper isn't running.
+    const noModel = !!models && !models.local && !models.claude;
     const running = turns.at(-1)?.state === 'running';
 
     useEffect(() => {
@@ -97,7 +104,7 @@ export function ChatWidget() {
 
     const ask = async (question: string) => {
         const q = question.trim();
-        if (!q || running) return;
+        if (!q || running || noModel || !usable(model)) return;
         const history = turns.filter((t) => t.state === 'done').slice(-3).map((t) => ({ q: t.q, a: t.a }));
         setTurns((ts) => [...ts, { q, a: '', model, state: 'running' }]);
         setText('');
@@ -137,14 +144,15 @@ export function ChatWidget() {
                 <b>Ask about tasks &amp; code</b>
                 <span className="grow" />
                 <div className="segmented small" role="tablist" aria-label="Answer model">
-                    {(['local', 'claude'] as ChatModel[]).map((m) => (
+                    {shownModels.map((m) => (
                         <button
                             key={m}
                             role="tab"
-                            aria-selected={model === m}
-                            disabled={!!models && !models[m]}
-                            title={models && !models[m]
-                                ? m === 'local' ? 'Local model unavailable (MLX helper not running)' : 'Claude unavailable: update the MLX helper and sign in with `claude auth login`'
+                            aria-selected={model === m && usable(m)}
+                            disabled={!usable(m)}
+                            data-testid={`chat-model-${m}`}
+                            title={!usable(m)
+                                ? m === 'local' ? "Local model off: MLX isn't working (the MLX helper isn't running)" : 'Claude unavailable: update the MLX helper and sign in with `claude auth login`'
                                 : m === 'local' ? 'Qwen on this Mac: free, nothing leaves the Mac' : 'Claude via the Claude Code CLI on this Mac (your login)'}
                             onClick={() => setModel(m)}
                         >
@@ -160,6 +168,12 @@ export function ChatWidget() {
                 </button>
             </header>
             <div className="chat-body">
+                {noModel && (
+                    <p className="error-text small" role="status" data-testid="chat-no-model">
+                        No answer model here: chat needs the Mac helper (local model or Claude), and it isn&apos;t
+                        running. On a server with MLX=off, chat is turned off.
+                    </p>
+                )}
                 {!turns.length && (
                     <div className="chat-empty">
                         <p className="muted small">
@@ -167,7 +181,7 @@ export function ChatWidget() {
                             recorded decisions, and the web + API code each ticket changed. Try:
                         </p>
                         {EXAMPLES.map((e) => (
-                            <button key={e} className="btn small chat-example" onClick={() => void ask(e)}>{e}</button>
+                            <button key={e} className="btn small chat-example" onClick={() => void ask(e)} disabled={noModel}>{e}</button>
                         ))}
                     </div>
                 )}
@@ -193,13 +207,14 @@ export function ChatWidget() {
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void ask(text); } }}
                     aria-label="Question"
                     data-testid="chat-input"
+                    disabled={noModel}
                 />
                 {running ? (
                     <button type="button" className="btn" onClick={() => abort.current?.abort()} aria-label="Stop">
                         <Square size={14} />
                     </button>
                 ) : (
-                    <button type="submit" className="btn btn-primary" disabled={!text.trim()} aria-label="Send">
+                    <button type="submit" className="btn btn-primary" disabled={!text.trim() || noModel} aria-label="Send" data-testid="chat-send">
                         <Send size={14} />
                     </button>
                 )}

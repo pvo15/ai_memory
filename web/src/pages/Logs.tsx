@@ -1,7 +1,7 @@
 import { CircleX, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { useLogs, type Poll } from '../api/hooks';
+import { useLogs, useOverview, type Poll } from '../api/hooks';
 import { Card, Empty, useDebounced } from '../components/ui';
 import { timeOnly } from '../lib/format';
 
@@ -10,7 +10,10 @@ export function LogsPage({ poll }: { poll: Poll }) {
     const [level, setLevel] = useState('all');
     const [text, setText] = useState('');
     const [follow, setFollow] = useState(true);
-    const { data: lines = [] } = useLogs(source, level, useDebounced(text, 300), poll ? 3000 : false);
+    // MLX=off (Intel Mac or a server): there is no MLX helper log to show.
+    const mlxOff = useOverview(false).data?.mlx.mode === 'off';
+    const shown = mlxOff ? 'server' : source;
+    const { data: lines = [] } = useLogs(shown, level, useDebounced(text, 300), poll ? 3000 : false);
     const box = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -21,9 +24,9 @@ export function LogsPage({ poll }: { poll: Poll }) {
         <div className="page">
             <Card>
                 <div className="row" style={{ marginBottom: 10 }}>
-                    <select className="input" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Log source">
+                    <select className="input" value={shown} onChange={(e) => setSource(e.target.value)} aria-label="Log source" data-testid="log-source">
                         <option value="server">ai-memory server</option>
-                        <option value="mlx">MLX server (GPU)</option>
+                        {!mlxOff && <option value="mlx">MLX server (GPU)</option>}
                     </select>
                     <select className="input" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Level">
                         <option value="all">all levels</option>

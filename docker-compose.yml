@@ -14,4 +14,5 @@ services:
       - ./data:/data
       - ./backups:/backups      # daily backups, separate from data/ on purpose
       - ${PROJECTS_DIR:-${HOME}/Desktop/projects}:/repos:ro   # rules files (CLAUDE.md, guidelines...), read-only
-      - ${HOME}/Library/Logs/mlx-embed.log:/logs/mlx-embed.log:ro   # MLX log for the dashboard
+      # MLX helper log for the dashboard. On a server without the Mac helper: MLX_LOG_FILE=/dev/null
+      - ${MLX_LOG_FILE:-${HOME}/Library/Logs/mlx-embed.log}:/logs/mlx-embed.log:ro

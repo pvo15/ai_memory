@@ -387,7 +387,8 @@ Edit `.env`, then `docker compose up -d`. Full list with comments: `.env.example
 | `PROJECTS_DIR` | `~/Desktop/projects` | Folder with your repos (read-only) |
 | `CODE_PROJECTS` | — | Repos to index, comma-separated (more can be connected on the dashboard, no restart) |
 | `PROJECT_GROUPS` | — | Repos searched together as one product, e.g. `my-app+my-api` (several: `a+b;c+d`) |
-| `MLX` | `auto` | `auto` = use the MLX GPU server when it runs; `off` = never (keyword code search, no Explain AI) |
+| `MLX` | `auto` | `auto` = use the MLX GPU server when it runs; `off` = never (Intel Mac or a server: keyword code search, no Explain AI, no chat) |
+| `MLX_LOG_FILE` | `~/Library/Logs/mlx-embed.log` | Docker only: the MLX helper log shown on the dashboard. On a server without the Mac helper set `/dev/null` |
 | `JIRA_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` | — | Your Jira access (optional) |
 | `JIRA_SYNC_PROJECT` / `_DAYS` / `_INTERVAL_HOURS` / `_TYPES` | — (no daily sync) / `90` / `24` / business types | What and how often to sync |
 | `AUTO_TASK_PREFIXES` | = `JIRA_SYNC_PROJECT` | Ticket prefixes that get a journal automatically from the branch (`*` = any) |
